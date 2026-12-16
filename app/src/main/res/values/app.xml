@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Trip Log</string>
+    <style name="Theme.TripLog" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F8F7F1</item>
+        <item name="android:colorAccent">#215B46</item>
+    </style>
+</resources>
