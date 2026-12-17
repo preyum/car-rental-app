@@ -2,6 +2,7 @@ package dev.triplog
 
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -12,6 +13,13 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34], qualifiers = "w393dp-h852dp")
 class FareScreenTest {
     @get:Rule val screen = createAndroidComposeRule<MainActivity>()
+
+    @Before fun openCalculator() {
+        screen.waitUntil(10_000) {
+            screen.onAllNodesWithText("Fare calculator").fetchSemanticsNodes().isNotEmpty()
+        }
+        screen.onNodeWithText("Fare calculator").performClick()
+    }
 
     private fun field(tag: String, value: String) {
         screen.onNodeWithTag(tag).performScrollTo().performTextReplacement(value)

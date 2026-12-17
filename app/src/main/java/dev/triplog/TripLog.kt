@@ -1,0 +1,237 @@
+package dev.triplog
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import java.text.NumberFormat
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+private enum class Page { HOME, ENTRY, REVIEW, DETAIL, CALCULATOR }
+
+@Composable
+fun TripLog() {
+    val context = LocalContext.current
+    val store = remember { TripStore.get(context.applicationContext) }
+    val scope = rememberCoroutineScope()
+    var page by rememberSaveable { mutableStateOf(Page.HOME) }
+    var form by rememberSaveable { mutableStateOf<Trip?>(null) }
+    var preview by rememberSaveable { mutableStateOf<Trip?>(null) }
+    var receiptId by rememberSaveable { mutableStateOf<String?>(null) }
+    var trips by remember { mutableStateOf<List<Trip>?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val entries = rememberSaveableStateHolder()
+
+    fun refresh() {
+        scope.launch(Dispatchers.Main.immediate) {
+            try {
+                trips = store.all()
+                // Rotation can interrupt the UI after the database has committed.
+                val saved = trips?.find { it.id == form?.id }
+                if (saved?.fare != null) {
+                    receiptId = saved.id
+                    page = Page.DETAIL
+                } else if (saved != null && form?.start == null) {
+                    page = Page.HOME
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                error = "Could not load the trip log. Try again."
+            }
+        }
+    }
+
+    fun exitForm() {
+        form?.let {
+            entries.removeState(it.id)
+            entries.removeState("review-" + it.id)
+        }
+        form = null
+        preview = null
+        receiptId = null
+        page = Page.HOME
+    }
+
+    fun save(trip: Trip) {
+        if (busy) return
+        busy = true
+        scope.launch(Dispatchers.Main.immediate) {
+            try {
+                if (trip.fare == null) store.start(trip) else store.confirm(trip)
+                trips = store.all()
+                exitForm()
+                if (trip.fare != null) {
+                    receiptId = trip.id
+                    page = Page.DETAIL
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                error = "Could not save the trip. Check your details and try again."
+                refresh()
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) { refresh() }
+    BackHandler(enabled = page != Page.HOME) {
+        if (!busy) {
+            if (page == Page.REVIEW) page = Page.ENTRY else exitForm()
+        }
+    }
+
+    val records = trips
+    if (records == null) {
+        Surface(Modifier.fillMaxSize()) {
+            Box(contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        }
+    } else {
+        when (page) {
+            Page.HOME -> TripHome(records, onEdit = {
+                form = it
+                page = Page.ENTRY
+            }, onOpen = {
+                receiptId = it.id
+                page = Page.DETAIL
+            }, onCalculator = { page = Page.CALCULATOR })
+            Page.ENTRY -> {
+                val current = requireNotNull(form)
+                entries.SaveableStateProvider(current.id) {
+                    TripEntry(current, ::exitForm, { trip ->
+                        if (!trip.isPast && trip.end == null) save(trip)
+                        else {
+                            preview = trip
+                            page = Page.REVIEW
+                        }
+                    }, busy)
+                }
+            }
+            Page.REVIEW -> {
+                val current = requireNotNull(preview)
+                entries.SaveableStateProvider("review-" + current.id) {
+                    FareReview(current, { page = Page.ENTRY }, ::save, busy)
+                }
+            }
+            Page.DETAIL -> {
+                val receipt = records.firstOrNull { it.id == receiptId && it.fare != null }
+                if (receipt == null) LaunchedEffect(Unit) { exitForm() }
+                else FareDetail(receipt, ::exitForm)
+            }
+            Page.CALCULATOR -> FareCalculatorScreen(onBack = ::exitForm)
+        }
+    }
+    error?.let { message ->
+        AlertDialog(
+            onDismissRequest = { if (trips != null) error = null },
+            text = { Text(message) },
+            confirmButton = {
+                TextButton(onClick = {
+                    error = null
+                    if (trips == null) refresh()
+                }) { Text(if (trips == null) "Retry" else "OK") }
+            },
+        )
+    }
+}
+
+private val dateFormat = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
+private val timeFormat = DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH)
+
+@Composable
+private fun TripHome(
+    trips: List<Trip>,
+    onEdit: (Trip) -> Unit,
+    onOpen: (Trip) -> Unit,
+    onCalculator: () -> Unit,
+) {
+    val active = trips.firstOrNull { it.fare == null }
+    val confirmed = trips.filter { it.fare != null }
+    Surface(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier.safeDrawingPadding().fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            item {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Trip Log", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold)
+                    TextButton(onClick = onCalculator) { Text("Fare calculator") }
+                }
+            }
+            item {
+                Column(
+                    Modifier.fillMaxWidth().background(Color(0xFF174936), RoundedCornerShape(22.dp)).padding(22.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(if (active == null) "New trip" else "Trip in progress", color = Color.White,
+                        style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        if (active == null) "Enter the pickup time and starting odometer."
+                        else "Picked up ${active.date.format(dateFormat)} at ${active.start?.format(timeFormat)}\n" +
+                            "Starting odometer · ${active.startKm?.toPlainString()} km",
+                        color = Color(0xFFE4EDE1),
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Button(
+                        onClick = { onEdit(active ?: Trip()) },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF5CF87), contentColor = Color(0xFF183D2F)),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("liveTrip"),
+                    ) { Text(if (active == null) "Start a trip" else "Resume trip", fontWeight = FontWeight.Bold) }
+                }
+            }
+            item {
+                OutlinedButton(
+                    onClick = { onEdit(Trip(isPast = true)) },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+                ) { Text("Add previous trip") }
+            }
+            item {
+                Text("Trip history", Modifier.padding(top = 14.dp), style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold)
+            }
+            if (confirmed.isEmpty()) {
+                item { Text("Your confirmed fares will appear here.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
+            items(confirmed, key = { it.id }) { trip ->
+                Column(Modifier.fillMaxWidth().clickable { onOpen(trip) }.testTag("receipt-${trip.id}")) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(trip.date.format(dateFormat), fontWeight = FontWeight.SemiBold)
+                            val duration = requireNotNull(trip.minutes)
+                            Text("${trip.km?.stripTrailingZeros()?.toPlainString()} km · ${duration / 60}h ${duration % 60}m",
+                                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        val amount = requireNotNull(trip.fare).total
+                        val format = NumberFormat.getNumberInstance(Locale.forLanguageTag("en-IN"))
+                        if (amount.stripTrailingZeros().scale() > 0) format.minimumFractionDigits = 2
+                        Text("₹${format.format(amount)}", style = MaterialTheme.typography.titleLarge)
+                    }
+                    HorizontalDivider(Modifier.padding(top = 16.dp))
+                }
+            }
+        }
+    }
+}

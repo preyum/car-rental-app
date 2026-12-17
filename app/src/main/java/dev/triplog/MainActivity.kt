@@ -26,7 +26,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            MaterialTheme(colorScheme = tripColors) { FareCalculatorScreen() }
+            MaterialTheme(colorScheme = tripColors) { TripLog() }
         }
     }
 }
