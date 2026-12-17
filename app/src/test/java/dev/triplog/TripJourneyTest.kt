@@ -4,6 +4,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import java.time.ZonedDateTime
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -14,6 +15,10 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34], qualifiers = "w393dp-h852dp")
 class TripJourneyTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+
+    @Before fun openOfflineTrips() {
+        ui.onNodeWithText("Offline trip log").performScrollTo().performClick()
+    }
 
     private fun awaitText(text: String) {
         ui.waitUntil(10_000) { ui.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }

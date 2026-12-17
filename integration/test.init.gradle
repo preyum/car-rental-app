@@ -1,0 +1,17 @@
+// Include the HTTPS test only when the Python runner supplies a live endpoint.
+gradle.beforeProject { project ->
+    if (project.path == ':app') {
+        project.layout.buildDirectory.set(project.rootProject.file('.tooling/https-check/build'))
+        project.plugins.withId('com.android.application') {
+            project.android.sourceSets.test.java.srcDir project.rootProject.file('integration')
+        }
+        project.tasks.withType(Test).configureEach {
+            environment 'TRIPLOG_HTTPS_TEMP', System.getenv('TRIPLOG_HTTPS_TEMP')
+            outputs.upToDateWhen { false }
+            testLogging {
+                events 'passed', 'skipped', 'failed'
+                exceptionFormat 'full'
+            }
+        }
+    }
+}

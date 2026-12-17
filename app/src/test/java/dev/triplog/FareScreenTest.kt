@@ -15,6 +15,7 @@ class FareScreenTest {
     @get:Rule val screen = createAndroidComposeRule<MainActivity>()
 
     @Before fun openCalculator() {
+        screen.onNodeWithText("Offline trip log").performScrollTo().performClick()
         screen.waitUntil(10_000) {
             screen.onAllNodesWithText("Fare calculator").fetchSemanticsNodes().isNotEmpty()
         }
