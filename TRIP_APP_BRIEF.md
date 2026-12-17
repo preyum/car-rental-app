@@ -1,6 +1,6 @@
 # Rental Trip Log for Android
 
-**Plan for review.** One employee uses one Android phone to record a rental trip, calculate an itemised customer fare, and look it up later. The entire journey must work offline, including after the app closes.
+**Version 1.0.** One employee uses one Android phone to record a rental trip, calculate an itemised customer fare, and look it up later. The active pickup and confirmed receipts are stored locally and survive closing the app.
 
 ## Fare agreement
 
@@ -15,8 +15,8 @@ Either trip flow accepts any number of additional charges. Each has an amount an
 | Screen | What the employee does |
 | --- | --- |
 | **Home and history** | Start a trip, resume the active one, add a previous trip, or open a confirmed fare. Show the pickup date and time on the active trip so the employee can recognise it. |
-| **Live trip · Start** | At pickup, confirm the prefilled local date and time, enter the starting odometer, and tap Start. If already driving, use the same screen and enter the original pickup time and reading manually. Save immediately. |
-| **Live trip · Finish** | At the actual drop-off, confirm the end date and time and enter the end odometer. Show elapsed hours and minutes and distance travelled. Allow corrections. If the amount to bill uses different km or duration, keep those values alongside the recorded measurements. |
+| **Live trip · Start** | At pickup, confirm the prefilled local date and time, enter the starting odometer, and tap **Start trip**. If already driving, use the same screen and enter the original pickup time and reading manually. Save immediately. |
+| **Live trip · Finish** | At the actual drop-off, tap **Resume trip**, confirm the end date and time and enter the end odometer. Show elapsed hours and minutes and distance travelled. Allow corrections. If the amount to bill uses different km or duration, keep those values alongside the recorded measurements. |
 | **Add previous trip** | Enter the start and end dates and times and the odometer readings manually when known. Calculate hours and km from each available pair. The employee can also enter km and hours/minutes directly when only totals are known. Require a trip date and enough information to establish both billable totals. |
 | **Fare preview and saved detail** | Review billable hours and km, the base fare, which extra applies and why, the night choice, and each additional charge. Show the revised total as inputs change. Confirm once to save. Opening the trip in history shows the same itemised fare. |
 
@@ -55,12 +55,8 @@ Use a Room database on the device. Store money in paise and duration in minutes.
 
 One phone has at most one active live trip. A late start assumes the employee can supply the original pickup details. When only totals are available, the previous-trip form can record them. Time rounding applies only to the extra time for billing. Keep the actual duration in minutes. Preserve entered distance precision when calculating the kilometre extra and round money to paise.
 
-The first version uses manual odometer entry and a fixed tariff. Defer the rates editor, custom formulas and camera/OCR. Accounts, cloud sync, GPS tracking and payment collection are outside this first version. The proposed Kotlin, Jetpack Compose and Room app needs no hosted service or paid API to run.
+Version 1.0 uses manual odometer entry and a fixed tariff. The Kotlin app uses Jetpack Compose and Room. It runs offline without a hosted service or paid API. Custom rates, camera recognition, account management and payment collection are outside this version.
 
-## Build order after approval
+## Verification
 
-1. Implement the fare calculator and verify the agreed totals, cutoffs, ties and charge-line edits.
-2. Deliver the offline live-trip journey from pickup through confirmation and reopening the fare. Verify missed starts and restart recovery on Android.
-3. Add manual previous trips using the same calculator and fare preview. Verify both detailed entry and totals-only entry from history.
-
-Review each working feature before moving to the next.
+Run the [Android checks](README.md#build-and-test) and use the [device walkthrough](app/src/test/README.md) to verify offline recovery, corrections and history. The [version table](README.md#apk-versions) links to the debug builds.
