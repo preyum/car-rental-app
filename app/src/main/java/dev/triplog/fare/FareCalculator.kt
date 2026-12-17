@@ -1,9 +1,11 @@
 package dev.triplog.fare
 
+import dev.triplog.Tariff
+import java.io.Serializable
 import java.math.BigDecimal
 import java.math.RoundingMode
 
-data class ExtraCharge(val amount: BigDecimal, val reason: String = "") {
+data class ExtraCharge(val amount: BigDecimal, val reason: String = "") : Serializable {
     init {
         require(amount.signum() >= 0)
         amount.setScale(2, RoundingMode.UNNECESSARY)
@@ -22,16 +24,15 @@ data class FareBreakdown(
     val distanceExtra: BigDecimal,
     val night: BigDecimal,
     val charges: List<ExtraCharge>,
-) {
     val appliedExtra: AppliedExtra = when {
         timeExtra.signum() == 0 && distanceExtra.signum() == 0 -> AppliedExtra.NONE
         timeExtra > distanceExtra -> AppliedExtra.TIME
         distanceExtra > timeExtra -> AppliedExtra.DISTANCE
         else -> AppliedExtra.TIE
-    }
-    val appliedAmount: BigDecimal = maxOf(timeExtra, distanceExtra)
-    val total: BigDecimal = charges.fold(base + appliedAmount + night) { sum, line -> sum + line.amount }
-}
+    },
+    val appliedAmount: BigDecimal = maxOf(timeExtra, distanceExtra),
+    val total: BigDecimal = charges.fold(base + appliedAmount + night) { sum, line -> sum + line.amount },
+) : Serializable
 
 object FareCalculator {
     const val INCLUDED_HOURS = 7
@@ -46,18 +47,19 @@ object FareCalculator {
         distanceKm: BigDecimal,
         night: Boolean,
         charges: List<ExtraCharge> = emptyList(),
+        rates: Tariff = Tariff(),
     ): FareBreakdown {
         require(durationMinutes >= 0 && distanceKm.signum() >= 0)
-        val extraMinutes = (durationMinutes - INCLUDED_HOURS * 60).coerceAtLeast(0)
+        val extraMinutes = (durationMinutes - rates.includedHours * 60L).coerceAtLeast(0)
         val extraHours = if (extraMinutes == 0L) 0L else 1 + (extraMinutes - 1) / 60
-        val extraKm = (distanceKm - INCLUDED_KM.toBigDecimal()).max(BigDecimal.ZERO)
+        val extraKm = (distanceKm - rates.includedKm.toBigDecimal()).max(BigDecimal.ZERO)
         return FareBreakdown(
-            base = base,
+            base = rates.base,
             extraHours = extraHours,
             extraKm = extraKm,
-            timeExtra = extraHours.toBigDecimal() * perHour,
-            distanceExtra = (extraKm * perKm).setScale(2, RoundingMode.HALF_UP),
-            night = if (night) nightAmount else BigDecimal.ZERO,
+            timeExtra = extraHours.toBigDecimal() * rates.perHour,
+            distanceExtra = (extraKm * rates.perKm).setScale(2, RoundingMode.HALF_UP),
+            night = if (night) rates.nightAmount else BigDecimal.ZERO,
             charges = charges.toList(),
         )
     }
