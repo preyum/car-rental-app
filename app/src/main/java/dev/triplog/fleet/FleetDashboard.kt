@@ -1,0 +1,322 @@
+package dev.triplog.fleet
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import dev.triplog.fare.AppliedExtra
+import dev.triplog.fare.FareCalculator
+import java.math.BigDecimal
+import java.text.NumberFormat
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal fun JSONArray.records(): List<JSONObject> = List(length()) { getJSONObject(it) }
+
+internal fun percentage(bps: Int): String = BigDecimal.valueOf(bps.toLong(), 2).stripTrailingZeros().toPlainString()
+
+private fun money(paise: Long): String {
+    val format = NumberFormat.getNumberInstance(Locale.forLanguageTag("en-IN"))
+    format.minimumFractionDigits = if (paise % 100L == 0L) 0 else 2
+    return "₹" + format.format(BigDecimal.valueOf(paise, 2))
+}
+
+private val tripStamp = DateTimeFormatter.ofPattern("d MMM yyyy · h:mm a", Locale.ENGLISH)
+
+internal fun localStamp(raw: String): String = OffsetDateTime.parse(raw)
+    .atZoneSameInstant(ZoneId.systemDefault()).format(tripStamp)
+
+private enum class FleetPage(val title: String) {
+    HOME(""), SUBSCRIPTION("Subscription"), RIDER("Add rider"),
+    SHARE("Owner share"), ASSIGN("Assign trip"), DETAIL("Fare details"),
+}
+
+@Composable
+fun FleetDashboard(
+    state: JSONObject,
+    demo: Boolean,
+    busy: Boolean,
+    onAction: (String, JSONObject) -> Unit,
+    onRide: (JSONObject) -> Unit,
+    onRefresh: () -> Unit,
+    onSignOut: () -> Unit,
+    onCalculator: () -> Unit,
+) {
+    val owner = state.getString("role") == "owner"
+    val riders = state.getJSONArray("riders").records()
+    val trips = state.getJSONArray("trips").records()
+    val active = state.getBoolean("active")
+    val phone = state.getString("phone")
+    var page by rememberSaveable(phone) { mutableStateOf(FleetPage.HOME) }
+    var detailId by rememberSaveable(phone) { mutableStateOf("") }
+    val detail = trips.find { it.getString("id") == detailId }
+    fun home() { page = FleetPage.HOME }
+    BackHandler(page != FleetPage.HOME) { if (!busy) home() }
+
+    Surface(modifier = Modifier.fillMaxSize()) {
+        val area = Modifier.safeDrawingPadding().imePadding().fillMaxSize()
+        if (page != FleetPage.HOME) {
+            Column(area) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = ::home, enabled = !busy, modifier = Modifier.testTag("dashboardBack")) {
+                        Text("Back")
+                    }
+                    Text(page.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                }
+                when (page) {
+                    FleetPage.SUBSCRIPTION -> SubscriptionForm(state, busy, onAction, ::home)
+                    FleetPage.RIDER -> RiderForm(riders, busy, onAction, ::home)
+                    FleetPage.SHARE -> ShareForm(state.getInt("shareBps"), busy, onAction, ::home)
+                    FleetPage.ASSIGN -> AssignmentForm(riders, trips, state.getInt("shareBps"), busy, onAction, ::home)
+                    FleetPage.DETAIL -> if (detail != null) CompletedFare(detail) else Text("Trip unavailable")
+                    FleetPage.HOME -> Unit
+                }
+            }
+        } else {
+            val pending = trips.filter { it.getString("status") != "completed" }
+                .sortedWith(compareBy<JSONObject> { it.getString("status") != "active" }
+                    .thenBy { OffsetDateTime.parse(it.getString("scheduledAt")).toInstant() })
+            val completed = trips.filter { it.getString("status") == "completed" }
+                .sortedByDescending { OffsetDateTime.parse(it.getString("end")).toInstant() }
+            val earningKey = if (owner) "ownerPaise" else "riderPaise"
+            val earnings = completed.sumOf { it.getLong(earningKey) }
+            val riding = pending.any { it.getString("status") == "active" }
+            LazyColumn(
+                modifier = area,
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                item {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            if (demo) "Trip Log · Local demo" else "Trip Log",
+                            Modifier.weight(1f), style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        TextButton(onClick = onRefresh, enabled = !busy, modifier = Modifier.testTag("dashboardRefresh")) {
+                            Text("Refresh")
+                        }
+                        TextButton(onClick = onSignOut, enabled = !busy, modifier = Modifier.testTag("dashboardSignOut")) {
+                            Text("Sign out")
+                        }
+                    }
+                    Text(if (owner) "Fleet overview" else "My rides", style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold)
+                    Text(if (owner) "Owner · $phone" else "${state.getString("name")} · Rider · $phone",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (owner) {
+                    item {
+                        OwnerSummary(
+                            state, riders.size, pending.size, earnings, busy,
+                            onPlan = { page = FleetPage.SUBSCRIPTION },
+                            onAssign = { page = FleetPage.ASSIGN },
+                            onRider = { page = FleetPage.RIDER },
+                            onShare = { page = FleetPage.SHARE },
+                        )
+                    }
+                } else {
+                    item {
+                        Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(20.dp)) {
+                            Column(Modifier.fillMaxWidth().padding(18.dp)) {
+                                Text("My earnings", style = MaterialTheme.typography.labelLarge)
+                                Text(money(earnings), style = MaterialTheme.typography.headlineLarge,
+                                    fontWeight = FontWeight.Bold)
+                                Text("${completed.size} completed · ${pending.size} open")
+                            }
+                        }
+                    }
+                    if (!active) item {
+                        Text("Ask the owner to renew the plan to start new rides. You can finish a ride in progress.")
+                    }
+                }
+                item { Heading(if (owner) "Dispatch" else "My assignments") }
+                if (pending.isEmpty()) item {
+                    Text(if (owner) "No open trips." else "No open rides. New assignments will appear here.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                items(pending, key = { it.getString("id") }) { trip ->
+                    val inProgress = trip.getString("status") == "active"
+                    Surface(shape = RoundedCornerShape(16.dp), color = Color.White) {
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(if (inProgress) "In progress" else "Assigned", color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold)
+                            Route(trip)
+                            if (inProgress) Text("Started ${localStamp(trip.getString("start"))} · ${trip.getString("startKm")} km")
+                            if (!owner) {
+                                Button(
+                                    onClick = { onRide(trip) }, enabled = !busy && (inProgress || active && !riding),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                        .testTag(if (inProgress) "finishRide" else "startRide"),
+                                ) { Text(if (inProgress) "Finish ride" else "Start ride") }
+                                if (riding && !inProgress) Text("Finish your active ride first.")
+                            }
+                        }
+                    }
+                }
+                if (owner && riders.isNotEmpty()) {
+                    item { Heading("Riders · ${riders.size}") }
+                    items(riders) { rider ->
+                        LabeledValue(rider.getString("name"), rider.getString("phone"))
+                    }
+                }
+                item { Heading("Completed trips") }
+                if (completed.isEmpty()) item { Text("Confirmed fares and earnings will appear here.") }
+                items(completed, key = { it.getString("id") }) { trip ->
+                    Column(
+                        Modifier.fillMaxWidth().testTag("tripDetail").clickable {
+                            detailId = trip.getString("id")
+                            page = FleetPage.DETAIL
+                        }.padding(vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        LabeledValue(trip.getString("riderName"), money(trip.getLong("totalPaise")))
+                        Text("${trip.getString("pickup")} → ${trip.getString("destination")}")
+                        Text(localStamp(trip.getString("end")), style = MaterialTheme.typography.bodyMedium)
+                        Text("My share · ${money(trip.getLong(earningKey))}", color = MaterialTheme.colorScheme.primary)
+                        HorizontalDivider(Modifier.padding(top = 8.dp))
+                    }
+                }
+                item { OutlinedButton(onClick = onCalculator, modifier = Modifier.fillMaxWidth()) { Text("Fare calculator") } }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OwnerSummary(
+    state: JSONObject, riderCount: Int, tripCount: Int, earnings: Long, busy: Boolean,
+    onPlan: () -> Unit, onAssign: () -> Unit, onRider: () -> Unit, onShare: () -> Unit,
+) {
+    val active = state.getBoolean("active")
+    Surface(shape = RoundedCornerShape(20.dp), color = Color(0xFF174936), contentColor = Color.White) {
+        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Owner earnings", style = MaterialTheme.typography.labelLarge)
+            Text(money(earnings), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+            Text("$riderCount riders · $tripCount open trips")
+            if (active) {
+                Text("Plan ends ${localStamp(state.getString("expiresAt"))}", style = MaterialTheme.typography.bodyMedium)
+            } else {
+                Text("Activate a plan to add riders and assign trips.")
+            }
+            Button(
+                onClick = when {
+                    !active -> onPlan
+                    riderCount == 0 -> onRider
+                    else -> onAssign
+                },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth().padding(top = 10.dp).heightIn(min = 50.dp).testTag(
+                    when {
+                        !active -> "managePlan"
+                        riderCount == 0 -> "addRider"
+                        else -> "assignTrip"
+                    },
+                ),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF5CF87), contentColor = Color(0xFF183D2F)),
+            ) {
+                Text(when {
+                    !active -> "Choose a plan"
+                    riderCount == 0 -> "Add rider"
+                    else -> "Assign trip"
+                }, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        if (active && riderCount > 0) {
+            TextButton(onClick = onRider, enabled = !busy, modifier = Modifier.testTag("addRider")) { Text("Add rider") }
+        }
+        TextButton(onClick = onShare, enabled = !busy, modifier = Modifier.testTag("manageShare")) {
+            Text("Share · ${percentage(state.getInt("shareBps"))}%")
+        }
+        if (active) {
+            TextButton(onClick = onPlan, enabled = !busy, modifier = Modifier.testTag("managePlan")) { Text("Plan") }
+        }
+    }
+}
+
+@Composable
+private fun Route(trip: JSONObject) {
+    Text("${trip.getString("pickup")} → ${trip.getString("destination")}",
+        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+    Text("Scheduled ${localStamp(trip.getString("scheduledAt"))}")
+    Text("Rider · ${trip.getString("riderName")}")
+    trip.optString("notes").takeIf { it.isNotBlank() }?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+}
+
+@Composable
+private fun CompletedFare(trip: JSONObject) {
+    val minutes = trip.getLong("minutes")
+    val km = trip.getString("km").toBigDecimal()
+    val fare = FareCalculator.calculate(minutes, km, trip.getBoolean("night"))
+    val share = trip.getInt("shareBps")
+    LazyColumn(
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item { Route(trip) }
+        item {
+            Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.primaryContainer) {
+                Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    LabeledValue("Customer fare", money(trip.getLong("totalPaise")))
+                    HorizontalDivider()
+                    LabeledValue("Owner share · ${percentage(share)}%", money(trip.getLong("ownerPaise")))
+                    LabeledValue("Rider share · ${percentage(10000 - share)}%", money(trip.getLong("riderPaise")))
+                }
+            }
+        }
+        item {
+            Heading("Trip record")
+            Text("Pickup · ${localStamp(trip.getString("start"))}")
+            Text("Drop-off · ${localStamp(trip.getString("end"))}")
+            Text("Odometer · ${trip.getString("startKm")} → ${trip.getString("endKm")} km")
+            Text("Billed · ${minutes / 60}h ${minutes % 60}m · ${km.toPlainString()} km")
+        }
+        item {
+            Heading("Fare breakdown")
+            LabeledValue("Base fare", money(fare.base.movePointRight(2).longValueExact()))
+        }
+        if (fare.appliedExtra != AppliedExtra.NONE) item {
+            val label = when (fare.appliedExtra) {
+                AppliedExtra.TIME -> "Time extra"
+                AppliedExtra.DISTANCE -> "Distance extra"
+                else -> "Equal extras · charged once"
+            }
+            LabeledValue(label, money(fare.appliedAmount.movePointRight(2).longValueExact()))
+        }
+        item { LabeledValue("Night charge", money(fare.night.movePointRight(2).longValueExact())) }
+        items(trip.getJSONArray("charges").records()) { line ->
+            LabeledValue(line.optString("label").ifBlank { "Extra charge" }, money(line.getLong("paise")))
+        }
+    }
+}
+
+@Composable
+private fun Heading(text: String) {
+    Text(text, Modifier.padding(top = 8.dp, bottom = 4.dp), style = MaterialTheme.typography.titleLarge,
+        fontWeight = FontWeight.SemiBold)
+}
+
+@Composable
+private fun LabeledValue(label: String, value: String) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(label, Modifier.weight(1f))
+        Text(value, fontWeight = FontWeight.SemiBold)
+    }
+}
