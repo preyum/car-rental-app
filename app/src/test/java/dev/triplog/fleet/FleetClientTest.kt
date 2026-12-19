@@ -28,7 +28,7 @@ class FleetClientTest {
         return code
     }
 
-    @Test fun ownerAndRiderSeeSameImmutableFareAcrossLoginAndRestart() = runBlocking {
+    @Test fun ownerAndRiderSeeSameFareAcrossLoginAndRestart() = runBlocking {
         val client = FleetClient(context)
         val code = login(client, owner)
         assertFalse(client.call("state").getBoolean("active"))
@@ -41,6 +41,7 @@ class FleetClientTest {
         val pickup = "2026-12-17T21:00:00+05:30"
         val assignment = fields(
             "riderId" to riderId, "pickup" to "Office", "destination" to "Station",
+            "customerName" to "  Anu  ",
             "scheduledAt" to pickup, "requestId" to UUID.randomUUID().toString(),
         )
         client.call("assign", assignment)
@@ -54,6 +55,7 @@ class FleetClientTest {
         assertEquals(0, state.getJSONArray("riders").length())
         val assignments = state.getJSONArray("trips")
         assertEquals(1, assignments.length())
+        assertEquals("Anu", assignments.getJSONObject(0).getString("customerName"))
         val id = assignments.getJSONObject(0).getString("id")
         val ride = fields("tripId" to id, "start" to pickup, "startKm" to "1200")
         client.call("start", ride)
@@ -69,10 +71,82 @@ class FleetClientTest {
         assertEquals(204005L, receipt.getLong("totalPaise"))
         assertEquals(20401L, receipt.getLong("ownerPaise"))
         assertEquals(183604L, receipt.getLong("riderPaise"))
+        assertEquals("Anu", receipt.getString("customerName"))
+        assertEquals(3, receipt.getInt("revision"))
         restored.signOut()
         login(restored, owner)
         val history = restored.call("state").getJSONArray("trips").getJSONObject(0)
         assertEquals(receipt.toString(), history.toString())
+    }
+
+    @Test fun editsRequirePermissionAndPreserveFareSplitAndHistory() = runBlocking {
+        val client = FleetClient(context)
+        suspend fun trip() = client.call("state").getJSONArray("trips").getJSONObject(0)
+        login(client, owner)
+        client.call("subscribe", fields("months" to 1))
+        client.call("addRider", fields("name" to "Asha", "phone" to rider))
+        val riderId = client.call("state").getJSONArray("riders").getJSONObject(0).getString("id")
+        val pickup = "2026-12-17T11:15:00+05:30"
+        val assignment = fields(
+            "riderId" to riderId, "pickup" to "Office", "destination" to "Station",
+            "scheduledAt" to pickup, "requestId" to "ride-1",
+        )
+        client.call("assign", assignment)
+        client.call("setShare", fields("shareBps" to 2500))
+        val id = trip().getString("id")
+        assignment.put("tripId", id).put("requestId", "assignment-edit").put("revision", 1)
+            .put("pickup", "Gate B").put("customerName", "Meera")
+        repeat(2) { client.call("editTrip", assignment) }
+        assertEquals(2, trip().getInt("revision"))
+        assertFalse(trip().has("editRequests"))
+        client.call("editTrip", assignment.put("revision", 2).put("requestId", "unchanged"))
+        assertEquals(2, trip().getInt("revision"))
+        client.signOut()
+        login(client, rider)
+        assertEquals("Meera", trip().getString("customerName"))
+        assertTrue(runCatching { client.call("editTrip", assignment) }.isFailure)
+        val ride = fields("tripId" to id, "start" to pickup, "startKm" to "700", "revision" to 1)
+        assertTrue(runCatching { client.call("start", ride) }.isFailure)
+        client.call("start", ride.put("revision", 2))
+        ride.put("revision", 3).put("startKm", "703").put("requestId", "pickup-edit")
+        client.call("editTrip", ride)
+        ride.put("end", "2026-12-17T17:15:00+05:30").put("endKm", "783")
+            .put("minutes", 360).put("km", "80").put("night", false).put("charges", JSONArray())
+        assertTrue(runCatching { client.call("complete", ride) }.isFailure)
+        client.call("complete", ride.put("revision", 4))
+        val stale = JSONObject(ride.toString())
+        client.signOut()
+        login(client, owner)
+        assertEquals(176000L, trip().getLong("totalPaise"))
+        ride.put("revision", 5).put("requestId", "receipt-edit").put("km", "90")
+            .put("customerName", "Meera Rao").put("shareBps", 9000).put("totalPaise", 1)
+        repeat(2) { client.call("editTrip", ride) }
+        assertTrue(runCatching { client.call("editTrip", ride.put("km", "95")) }.isFailure)
+        val corrected = trip()
+        assertEquals(6, corrected.getInt("revision"))
+        assertEquals("Meera Rao", corrected.getString("customerName"))
+        assertEquals(192000L, corrected.getLong("totalPaise"))
+        assertEquals(19200L, corrected.getLong("ownerPaise"))
+        assertEquals(172800L, corrected.getLong("riderPaise"))
+        val audit = corrected.getJSONArray("audit")
+        val event = audit.getJSONObject(5)
+        assertEquals("owner", event.getString("role"))
+        assertEquals("editTrip", event.getString("action"))
+        assertEquals("Meera", event.getJSONObject("before").getString("customerName"))
+        assertEquals(176000L, event.getJSONObject("before").getLong("totalPaise"))
+        assertEquals(192000L, event.getJSONObject("after").getLong("totalPaise"))
+        assertFalse(event.getJSONObject("after").has("charges"))
+        assertEquals("Asha", audit.getJSONObject(3).getString("actor"))
+        assertEquals("700", audit.getJSONObject(3).getJSONObject("before").getString("startKm"))
+        client.signOut()
+        login(client, rider)
+        assertTrue(runCatching { client.call("editTrip", stale.put("requestId", "stale")) }.isFailure)
+        assertEquals(corrected.toString(), trip().toString())
+        ride.put("revision", 6).put("requestId", "customer-edit").put("customerName", "x".repeat(161))
+        assertTrue(runCatching { client.call("editTrip", ride) }.isFailure)
+        client.call("editTrip", ride.put("customerName", ""))
+        assertEquals("", trip().getString("customerName"))
+        assertEquals(7, trip().getInt("revision"))
     }
 
     @Test fun subscriptionRetrySurvivesRestartAndRejectsChangedTerms() = runBlocking {

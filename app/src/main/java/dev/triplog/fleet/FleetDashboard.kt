@@ -15,6 +15,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import dev.triplog.TripAuditLog
+import dev.triplog.UpdateButton
 import dev.triplog.fare.AppliedExtra
 import dev.triplog.fare.FareCalculator
 import java.math.BigDecimal
@@ -30,7 +32,7 @@ internal fun JSONArray.records(): List<JSONObject> = List(length()) { getJSONObj
 
 internal fun percentage(bps: Int): String = BigDecimal.valueOf(bps.toLong(), 2).stripTrailingZeros().toPlainString()
 
-private fun money(paise: Long): String {
+internal fun money(paise: Long): String {
     val format = NumberFormat.getNumberInstance(Locale.forLanguageTag("en-IN"))
     format.minimumFractionDigits = if (paise % 100L == 0L) 0 else 2
     return "₹" + format.format(BigDecimal.valueOf(paise, 2))
@@ -56,6 +58,7 @@ fun FleetDashboard(
     onRefresh: () -> Unit,
     onSignOut: () -> Unit,
     onCalculator: () -> Unit,
+    onEdit: (JSONObject) -> Unit = {},
 ) {
     val owner = state.getString("role") == "owner"
     val riders = state.getJSONArray("riders").records()
@@ -85,7 +88,9 @@ fun FleetDashboard(
                     FleetPage.RIDER -> RiderForm(riders + sent, demo, busy, onAction, ::home)
                     FleetPage.SHARE -> ShareForm(state.getInt("shareBps"), busy, onAction, ::home)
                     FleetPage.ASSIGN -> AssignmentForm(riders, trips, state.getInt("shareBps"), busy, onAction, ::home)
-                    FleetPage.DETAIL -> if (detail != null) CompletedFare(detail) else Text("Trip unavailable")
+                    FleetPage.DETAIL -> if (detail != null) {
+                        CompletedFare(detail, active, busy) { onEdit(detail) }
+                    } else Text("Trip unavailable")
                     FleetPage.HOME -> Unit
                 }
             }
@@ -180,6 +185,13 @@ fun FleetDashboard(
                                 ) { Text(if (inProgress) "Finish ride" else "Start ride") }
                                 if (riding && !inProgress) Text("Finish your active ride first.")
                             }
+                            if (inProgress || (owner && active)) {
+                                OutlinedButton(
+                                    onClick = { onEdit(trip) }, enabled = !busy,
+                                    modifier = Modifier.fillMaxWidth().testTag(if (inProgress) "editPickup" else "editAssignment"),
+                                ) { Text(if (inProgress) "Edit pickup" else "Edit assignment") }
+                            }
+                            TripAuditLog(trip.auditEntries())
                         }
                     }
                 }
@@ -200,6 +212,7 @@ fun FleetDashboard(
                         verticalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
                         LabeledValue(trip.getString("riderName"), money(trip.getLong("totalPaise")))
+                        Customer(trip)
                         Text("${trip.getString("pickup")} → ${trip.getString("destination")}")
                         Text(localStamp(trip.getString("end")), style = MaterialTheme.typography.bodyMedium)
                         Text("My share · ${money(trip.getLong(earningKey))}", color = MaterialTheme.colorScheme.primary)
@@ -207,6 +220,7 @@ fun FleetDashboard(
                     }
                 }
                 item { OutlinedButton(onClick = onCalculator, modifier = Modifier.fillMaxWidth()) { Text("Fare calculator") } }
+                item { UpdateButton(Modifier.fillMaxWidth()) }
             }
         }
     }
@@ -292,16 +306,24 @@ private fun OwnerSummary(
 }
 
 @Composable
+private fun Customer(trip: JSONObject) {
+    trip.optString("customerName").takeIf { it.isNotBlank() }?.let {
+        Text("Customer · $it", fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
 private fun Route(trip: JSONObject) {
     Text("${trip.getString("pickup")} → ${trip.getString("destination")}",
         style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+    Customer(trip)
     Text("Scheduled ${localStamp(trip.getString("scheduledAt"))}")
     Text("Rider · ${trip.getString("riderName")}")
     trip.optString("notes").takeIf { it.isNotBlank() }?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
 }
 
 @Composable
-private fun CompletedFare(trip: JSONObject) {
+private fun CompletedFare(trip: JSONObject, active: Boolean, busy: Boolean, onEdit: () -> Unit) {
     val minutes = trip.getLong("minutes")
     val km = trip.getString("km").toBigDecimal()
     val fare = FareCalculator.calculate(minutes, km, trip.getBoolean("night"))
@@ -320,6 +342,14 @@ private fun CompletedFare(trip: JSONObject) {
                     LabeledValue("Rider share · ${percentage(10000 - share)}%", money(trip.getLong("riderPaise")))
                 }
             }
+        }
+        item {
+            if (active) {
+                OutlinedButton(
+                    onClick = onEdit, enabled = !busy,
+                    modifier = Modifier.fillMaxWidth().testTag("editCompletedTrip"),
+                ) { Text("Edit trip") }
+            } else Text("Renew the owner plan to edit this receipt.")
         }
         item {
             Heading("Trip record")
@@ -344,6 +374,7 @@ private fun CompletedFare(trip: JSONObject) {
         items(trip.getJSONArray("charges").records()) { line ->
             LabeledValue(line.optString("label").ifBlank { "Extra charge" }, money(line.getLong("paise")))
         }
+        item { TripAuditLog(trip.auditEntries()) }
     }
 }
 

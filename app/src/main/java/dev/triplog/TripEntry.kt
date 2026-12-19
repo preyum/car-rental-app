@@ -33,9 +33,14 @@ private val readingPattern = Regex("""(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)""")
 private fun String.reading() = takeIf { readingPattern.matches(it) }?.toBigDecimalOrNull()
 
 @Composable
-fun TripEntry(trip: Trip, onBack: () -> Unit, onSubmit: (Trip) -> Unit, busy: Boolean) {
-    val pickup = !trip.isPast && trip.start == null
+fun TripEntry(
+    trip: Trip, onBack: () -> Unit, onSubmit: (Trip) -> Unit, busy: Boolean,
+    editPickup: Boolean = false,
+) {
+    val pickup = !trip.isPast && (trip.start == null || editPickup)
     val title = when {
+        editPickup -> "Edit pickup"
+        trip.fare != null -> "Edit trip"
         trip.isPast -> "Add previous trip"
         pickup -> "Start trip"
         else -> "Finish trip"
@@ -58,6 +63,7 @@ fun TripEntry(trip: Trip, onBack: () -> Unit, onSubmit: (Trip) -> Unit, busy: Bo
     var hours by rememberSaveable(trip.id) { mutableStateOf(trip.minutes?.div(60)?.toString().orEmpty()) }
     var minutes by rememberSaveable(trip.id) { mutableStateOf(trip.minutes?.rem(60)?.toString() ?: "0") }
     var attempted by rememberSaveable(trip.id, pickup) { mutableStateOf(false) }
+    var customer by rememberSaveable(trip.id) { mutableStateOf(trip.customerName) }
 
     val initial = if (useOdometers) startKm.reading() else null
     val final = if (useOdometers && !pickup) endKm.reading() else null
@@ -76,7 +82,7 @@ fun TripEntry(trip: Trip, onBack: () -> Unit, onSubmit: (Trip) -> Unit, busy: Bo
     }
     val backwardsTime = duration != null && duration < 0
     val backwardsReading = distance != null && distance.signum() < 0
-    val valid = if (pickup) initial != null
+    val valid = customer.length <= 160 && if (pickup) initial != null
         else duration != null && distance != null && !backwardsTime && !backwardsReading
 
     fun changeStart(value: ZonedDateTime) {
@@ -89,16 +95,23 @@ fun TripEntry(trip: Trip, onBack: () -> Unit, onSubmit: (Trip) -> Unit, busy: Bo
     fun submit() {
         attempted = true
         if (!valid || busy) return
+        // A correction updates measured defaults. Keep any explicit billing override
+        // on the original receipt until the employee changes it in fare review.
+        val keepDuration = trip.fare != null && useTimes && trip.measuredMinutes != null &&
+            trip.minutes != trip.measuredMinutes
+        val keepDistance = trip.fare != null && useOdometers && trip.km != null &&
+            trip.measuredKm?.let { it.compareTo(trip.km) != 0 } == true
         val entry = trip.copy(
+            customerName = customer.trim(),
             date = start.toLocalDate(),
             start = if (useTimes) start else null,
             end = if (useTimes && !pickup) end else null,
             startKm = initial,
             endKm = final,
-            minutes = duration,
-            km = distance,
+            minutes = if (keepDuration) trip.minutes else duration,
+            km = if (keepDistance) trip.km else distance,
         )
-        onSubmit(entry.copy(night = entry.suggestNight()))
+        onSubmit(if (entry.fare != null) entry else entry.copy(night = entry.suggestNight()))
     }
 
     Surface(Modifier.fillMaxSize()) {
@@ -111,12 +124,19 @@ fun TripEntry(trip: Trip, onBack: () -> Unit, onSubmit: (Trip) -> Unit, busy: Bo
                 Text("Back")
             }
             Text(title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
-            if (pickup) {
+            if (pickup && !editPickup) {
                 Text(
                     "Already on the road? Enter the original pickup time and odometer reading.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            OutlinedTextField(
+                value = customer, onValueChange = { customer = it },
+                modifier = Modifier.fillMaxWidth().testTag("customerName"),
+                label = { Text("Customer name (optional)") }, singleLine = true,
+                enabled = !busy, isError = customer.length > 160,
+                supportingText = if (customer.length > 160) ({ Text("Enter up to 160 characters") }) else null,
+            )
             if (trip.isPast) {
                 EntryOption("Use pickup and drop-off times", "useTimes", useTimes) { useTimes = it }
             }
@@ -178,7 +198,11 @@ fun TripEntry(trip: Trip, onBack: () -> Unit, onSubmit: (Trip) -> Unit, busy: Bo
                 enabled = !busy,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp).testTag("submitEntry"),
             ) {
-                Text(if (pickup) "Start trip" else "Review fare")
+                Text(when {
+                    editPickup -> "Save pickup"
+                    pickup -> "Start trip"
+                    else -> "Review fare"
+                })
             }
             Spacer(Modifier.height(12.dp))
         }

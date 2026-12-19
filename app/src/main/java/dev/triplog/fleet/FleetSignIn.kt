@@ -15,6 +15,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.triplog.UpdateButton
 import org.json.JSONObject
 
 @Composable
@@ -90,6 +91,7 @@ internal fun FleetSignIn(
                 OutlinedButton(onClick = onOffline, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) {
                     Text("Offline trip log")
                 }
+                UpdateButton(Modifier.fillMaxWidth())
             } else {
                 Text("Verify $number", style = MaterialTheme.typography.titleMedium)
                 OutlinedTextField(

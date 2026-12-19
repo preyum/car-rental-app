@@ -58,10 +58,28 @@ def distance(data, key):
     return Decimal(raw)
 
 
+def assignment_fields(data):
+    return {
+        "pickup": string(data, "pickup", 512),
+        "destination": string(data, "destination", 512),
+        "scheduledAt": timestamp(data, "scheduledAt").isoformat(),
+        "notes": string(data, "notes", 4096, optional=True),
+    }
+
+
+def pickup_fields(data):
+    return {
+        "start": timestamp(data, "start").isoformat(),
+        "startKm": format(distance(data, "startKm"), "f"),
+    }
+
+
 def completed_trip(data, share_bps):
-    if timestamp(data, "end") < timestamp(data, "start"):
+    start, end = timestamp(data, "start"), timestamp(data, "end")
+    start_km, end_km = distance(data, "startKm"), distance(data, "endKm")
+    if end < start:
         raise RpcError("Drop-off must be at or after pickup.")
-    if distance(data, "endKm") < distance(data, "startKm"):
+    if end_km < start_km:
         raise RpcError("The ending odometer must be at least the starting reading.")
     minutes = integer(data, "minutes", 2 ** 63 - 1)
     km = distance(data, "km")
@@ -87,7 +105,9 @@ def completed_trip(data, share_bps):
         raise RpcError("Fare exceeds the supported range.")
     owner = (total * share_bps + 5000) // 10000
     return {
-        **{k: data[k] for k in ("start", "startKm", "end", "endKm", "minutes", "km", "night")},
+        "start": start.isoformat(), "end": end.isoformat(),
+        "startKm": format(start_km, "f"), "endKm": format(end_km, "f"),
+        "minutes": minutes, "km": format(km, "f"), "night": night,
         "charges": charges, "totalPaise": total, "ownerPaise": owner, "riderPaise": total - owner,
     }
 
@@ -97,6 +117,20 @@ def renew_until(current, months):
     year, index = divmod(start.year * 12 + start.month - 1 + months, 12)
     last = calendar.monthrange(year, index + 1)[1]
     return int(start.replace(year=year, month=index + 1, day=min(last, start.day)).timestamp())
+
+
+def audit_trip(db, trip_id, user, action, now, before, after, request_id=None, request_hash=None):
+    changed = [key for key in after if key not in before or before[key] != after[key]]
+    if not changed:
+        return
+    entry = {
+        "action": action, "actor": user["name"], "role": "owner" if user["id"] == user["fleet"] else "rider",
+        "at": datetime.fromtimestamp(now, timezone.utc).isoformat(),
+        "before": {key: before[key] for key in changed if key in before},
+        "after": {key: after[key] for key in changed},
+    }
+    db.execute("INSERT INTO trip_audit(trip,account,request_id,request_hash,event) VALUES (?,?,?,?,?)",
+               (trip_id, user["id"], request_id, request_hash, json.dumps(entry)))
 
 
 SCHEMA = """
@@ -123,6 +157,11 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE TABLE IF NOT EXISTS trips (
     id TEXT PRIMARY KEY, fleet TEXT REFERENCES plans(id), rider TEXT REFERENCES accounts(id),
     request_id TEXT, status TEXT, details TEXT, UNIQUE(fleet, request_id)
+);
+CREATE TABLE IF NOT EXISTS trip_audit (
+    id INTEGER PRIMARY KEY, trip TEXT NOT NULL REFERENCES trips(id),
+    account TEXT NOT NULL REFERENCES accounts(id), request_id TEXT, request_hash TEXT,
+    event TEXT NOT NULL, UNIQUE(trip, account, request_id)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS one_active ON trips(rider) WHERE status='active';
 CREATE INDEX IF NOT EXISTS fleet_trips ON trips(fleet);
@@ -217,8 +256,8 @@ class Fleet:
             active = user["expires"] > now
             if action == "state":
                 return self.state(db, user, active)
-            if action in ("start", "complete"):
-                return self.ride(db, user, action, data, active)
+            if action in ("start", "complete", "editTrip"):
+                return self.ride(db, user, action, data, active, now)
             if user["id"] != user["fleet"]:
                 raise RpcError("Only an owner can manage this fleet.", 403)
             if action == "subscribe":
@@ -248,7 +287,7 @@ class Fleet:
             elif action in ("acceptInvitation", "declineInvitation", "cancelInvitation"):
                 self.resolve_invitation(db, user, action, string(data, "invitationId"), now)
             elif action == "assign":
-                phone = self.assign(db, user, data, active)
+                phone = self.assign(db, user, data, active, now)
                 if phone and self.notify:
                     # A failed optional alert must never roll back an assignment.
                     db.commit()
@@ -303,7 +342,7 @@ class Fleet:
         db.execute("DELETE FROM plans WHERE id=?", (user["fleet"],))
 
     @staticmethod
-    def assign(db, user, data, active):
+    def assign(db, user, data, active, now):
         request_id = string(data, "requestId")
         fleet = user["fleet"]
         if db.execute("SELECT 1 FROM trips WHERE fleet=? AND request_id=?", (fleet, request_id)).fetchone():
@@ -314,44 +353,76 @@ class Fleet:
                            (rider_id, fleet)).fetchone()
         if not rider:
             raise RpcError("Choose a rider in your fleet.", 404)
-        timestamp(data, "scheduledAt")
+        trip_id = secrets.token_hex(16)
         details = {
-            "riderName": rider["name"], "pickup": string(data, "pickup", 512),
-            "destination": string(data, "destination", 512), "scheduledAt": data["scheduledAt"],
-            "notes": string(data, "notes", 4096, optional=True), "shareBps": user["share"],
+            **assignment_fields(data), "riderName": rider["name"], "shareBps": user["share"],
+            "customerName": string(data, "customerName", optional=True),
         }
         db.execute("INSERT INTO trips VALUES (?,?,?,?,?,?)",
-                   (secrets.token_hex(16), fleet, rider_id, request_id, "assigned", json.dumps(details)))
+                   (trip_id, fleet, rider_id, request_id, "assigned", json.dumps(details)))
+        audit_trip(db, trip_id, user, "assign", now, {}, dict(details, status="assigned"))
         return rider["phone"]
 
     @staticmethod
-    def ride(db, user, action, data, active):
+    def ride(db, user, action, data, active, now):
         trip_id = string(data, "tripId")
-        row = db.execute("SELECT * FROM trips WHERE id=? AND rider=? AND fleet=?",
-                         (trip_id, user["id"], user["fleet"])).fetchone()
-        if not row:
+        owner = user["id"] == user["fleet"]
+        row = db.execute("SELECT * FROM trips WHERE id=? AND fleet=?", (trip_id, user["fleet"])).fetchone()
+        if not row or (row["rider"] != user["id"] and not (owner and action == "editTrip")):
             raise RpcError("No such trip assigned to this account.", 404)
+        status = row["status"]
+        if action == "complete" and status == "completed":
+            return {}
+
+        request_id = request_hash = None
+        if action == "editTrip":
+            if status == "assigned" and not owner:
+                raise RpcError("Only the owner can change an assignment.", 403)
+            request_id = string(data, "requestId")
+            request_hash = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+            previous = db.execute(
+                "SELECT request_hash FROM trip_audit WHERE trip=? AND account=? AND request_id=?",
+                (trip_id, user["id"], request_id),
+            ).fetchone()
+            if previous:
+                if previous["request_hash"] != request_hash:
+                    raise RpcError("This request ID was used for a different edit.", 409)
+                return {}
+            if status != "active":
+                require_plan(active)
+
+        # Hold the same write transaction throughout the revision check, trip update and audit insert.
+        revision = db.execute("SELECT COUNT(*) FROM trip_audit WHERE trip=?", (trip_id,)).fetchone()[0]
+        if action == "editTrip" or "revision" in data:
+            if integer(data, "revision", 2 ** 31 - 1) != revision:
+                raise RpcError("Trip changed. Refresh and try again.", 409)
         details = json.loads(row["details"])
-        if row["status"] == "completed":
-            if action == "complete":
-                return {}
-            raise RpcError("This trip is already complete.", 409)
+        details.setdefault("customerName", "")
+        before = dict(details, status=status)
         if action == "start":
-            if row["status"] == "active":
+            if status == "active":
                 return {}
+            if status != "assigned":
+                raise RpcError("This trip is already complete.", 409)
             require_plan(active)
             if db.execute("SELECT 1 FROM trips WHERE rider=? AND status='active'", (user["id"],)).fetchone():
                 raise RpcError("Finish your current trip first.", 409)
-            timestamp(data, "start")
-            distance(data, "startKm")
-            details.update(start=data["start"], startKm=data["startKm"])
             status = "active"
-        else:
-            if row["status"] != "active":
+        elif action == "complete":
+            if status != "active":
                 raise RpcError("Start the trip first.", 409)
-            details.update(completed_trip(data, details["shareBps"]))
             status = "completed"
+
+        if "customerName" in data:
+            details["customerName"] = string(data, "customerName", optional=True)
+        if status == "assigned":
+            details.update(assignment_fields(data))
+        elif status == "active":
+            details.update(pickup_fields(data))
+        else:
+            details.update(completed_trip(data, details["shareBps"]))
         db.execute("UPDATE trips SET status=?, details=? WHERE id=?", (status, json.dumps(details), trip_id))
+        audit_trip(db, trip_id, user, action, now, before, dict(details, status=status), request_id, request_hash)
         return {}
 
     @staticmethod
@@ -371,19 +442,27 @@ class Fleet:
             riders = [dict(row) for row in db.execute(
                 "SELECT id,name,phone FROM accounts WHERE fleet=? AND id<>fleet ORDER BY name", (user["fleet"],)
             )]
-            rows = db.execute("SELECT * FROM trips WHERE fleet=? ORDER BY rowid DESC", (user["fleet"],))
-        else:
-            rows = db.execute("SELECT * FROM trips WHERE rider=? ORDER BY rowid DESC", (user["id"],))
-        trips = [
-            {"id": row["id"], "riderId": row["rider"], "status": row["status"], **json.loads(row["details"])}
-            for row in rows
-        ]
+        scope = (user["fleet"], owner, user["id"])
+        rows = db.execute("SELECT * FROM trips WHERE fleet=? AND (? OR rider=?) ORDER BY rowid DESC", scope)
+        trips = {
+            row["id"]: {
+                "id": row["id"], "riderId": row["rider"], "status": row["status"],
+                "customerName": "", **json.loads(row["details"]), "audit": [],
+            } for row in rows
+        }
+        for item in db.execute("""
+            SELECT a.trip, a.event FROM trip_audit a JOIN trips t ON t.id=a.trip
+            WHERE t.fleet=? AND (? OR t.rider=?) ORDER BY a.id
+        """, scope):
+            trips[item["trip"]]["audit"].append(json.loads(item["event"]))
+        for trip in trips.values():
+            trip["revision"] = len(trip["audit"])
         return {
             "role": "owner" if owner else "rider", "name": user["name"], "phone": user["phone"],
             "shareBps": user["share"], "months": user["months"], "active": active,
             "expiresAt": datetime.fromtimestamp(user["expires"], timezone.utc).isoformat() if user["expires"] else None,
             "invitations": invitations, "pendingRiders": pending,
-            "riders": riders, "trips": trips,
+            "riders": riders, "trips": list(trips.values()),
         }
 
 

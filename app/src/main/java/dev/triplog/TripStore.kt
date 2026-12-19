@@ -1,6 +1,7 @@
 package dev.triplog
 
 import android.content.Context
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -11,60 +12,107 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Update
+import androidx.room.migration.Migration
 import androidx.room.withTransaction
+import androidx.sqlite.db.SupportSQLiteDatabase
 import dev.triplog.fare.AppliedExtra
 import dev.triplog.fare.ExtraCharge
 import dev.triplog.fare.FareBreakdown
+import dev.triplog.fare.FareCalculator
 import java.math.BigDecimal
 import java.time.LocalDate
+import java.time.OffsetDateTime
 import java.time.ZonedDateTime
 import org.json.JSONArray
 import org.json.JSONObject
 
-@Database(entities = [StoredTrip::class], version = 1, exportSchema = false)
+@Database(entities = [StoredTrip::class, StoredEdit::class], version = 2, exportSchema = false)
 abstract class TripStore : RoomDatabase() {
     internal abstract fun trips(): TripDao
 
     suspend fun all(): List<Trip> = trips().all().map { it.toTrip() }
 
+    suspend fun history(tripId: String): List<TripAuditEntry> = trips().history(tripId).map { it.toEntry() }
+
     suspend fun start(trip: Trip) {
-        require(!trip.isPast && trip.fare == null && trip.start != null)
-        require(trip.startKm != null && trip.startKm.signum() >= 0)
+        require(trip.revision == 0 && trip.fare == null)
+        trip.validate()
         trips().insert(trip.toRow())
     }
 
     suspend fun confirm(trip: Trip) {
-        require(trip.fare != null && trip.minutes != null && trip.minutes >= 0)
-        require(trip.km != null && trip.km.signum() >= 0)
-        if (!trip.isPast) {
-            require(trip.start != null && trip.end != null && trip.startKm != null && trip.endKm != null)
-        }
-        require((trip.measuredMinutes ?: 0) >= 0 && (trip.measuredKm?.signum() ?: 0) >= 0)
+        require(trip.fare != null)
+        trip.validate()
         val row = trip.toRow()
         withTransaction {
             val previous = trips().find(trip.id)
             when {
                 previous == null -> {
-                    check(trip.isPast) { "This trip has no saved pickup." }
+                    check(trip.isPast && trip.revision == 0) { "This trip has no saved pickup." }
                     trips().insert(row)
                 }
                 previous.receipt != null -> {
-                    check(previous == row) { "This trip already has a different confirmed fare." }
+                    check(previous == row.copy(revision = previous.revision)) {
+                        "This trip already has a different confirmed fare."
+                    }
                 }
                 else -> {
-                    check(!trip.isPast && previous.tariff == row.tariff)
-                    trips().update(row)
+                    check(!trip.isPast && previous.tariff == row.tariff && previous.revision == trip.revision)
+                    // Corrections made to pickup fields at drop-off are also edits.
+                    val pickup = previous.toTrip()
+                    val changes = tripChanges(pickup, pickup.copy(
+                        customerName = trip.customerName, date = trip.date,
+                        start = trip.start, startKm = trip.startKm,
+                    ))
+                    if (changes.isEmpty()) trips().update(row) else recordEdit(row, changes)
                 }
             }
         }
     }
 
+    suspend fun edit(trip: Trip) {
+        trip.validate()
+        val row = trip.toRow()
+        withTransaction {
+            val previous = checkNotNull(trips().find(trip.id))
+            check(previous.isPast == row.isPast && previous.tariff == row.tariff &&
+                previous.activeSlot == row.activeSlot)
+            val changes = tripChanges(previous.toTrip(), trip)
+            if (changes.isEmpty()) return@withTransaction
+            check(previous.revision == trip.revision) { "This trip has been updated. Reopen it to edit." }
+            recordEdit(row, changes)
+        }
+    }
+
+    // The edit and its history must commit together. Compare the revision in the
+    // same transaction so an old form can never overwrite a newer correction.
+    private suspend fun recordEdit(row: StoredTrip, changes: List<TripChange>) {
+        val revision = row.revision + 1
+        val fields = JSONArray()
+        changes.forEach { fields.put(JSONObject().put("field", it.field).put("before", it.before).put("after", it.after)) }
+        trips().insertEdit(StoredEdit(row.id, revision, OffsetDateTime.now().toString(), fields.toString()))
+        trips().update(row.copy(revision = revision))
+    }
+
     companion object {
         @Volatile private var instance: TripStore? = null
 
+        internal val migration1To2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE trips ADD COLUMN customerName TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE trips ADD COLUMN revision INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("""
+                    CREATE TABLE trip_edits (
+                        tripId TEXT NOT NULL, revision INTEGER NOT NULL, editedAt TEXT NOT NULL,
+                        changes TEXT NOT NULL, PRIMARY KEY (tripId, revision)
+                    )
+                """.trimIndent())
+            }
+        }
+
         fun get(context: Context): TripStore = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, TripStore::class.java, "trips.db")
-                .build().also { instance = it }
+                .addMigrations(migration1To2).build().also { instance = it }
         }
     }
 }
@@ -79,6 +127,42 @@ internal interface TripDao {
 
     @Insert suspend fun insert(trip: StoredTrip)
     @Update suspend fun update(trip: StoredTrip)
+    @Insert suspend fun insertEdit(edit: StoredEdit)
+
+    @Query("SELECT * FROM trip_edits WHERE tripId = :id ORDER BY revision DESC")
+    suspend fun history(id: String): List<StoredEdit>
+}
+
+@Entity(tableName = "trip_edits", primaryKeys = ["tripId", "revision"])
+internal data class StoredEdit(
+    val tripId: String,
+    val revision: Int,
+    val editedAt: String,
+    val changes: String,
+) {
+    fun toEntry(): TripAuditEntry {
+        val fields = JSONArray(changes)
+        return TripAuditEntry(editedAt, "On this device", List(fields.length()) { index ->
+            val item = fields.getJSONObject(index)
+            TripChange(item.getString("field"), item.getString("before"), item.getString("after"))
+        })
+    }
+}
+
+private fun Trip.validate() {
+    require(customerName.length <= 160)
+    require((startKm?.signum() ?: 0) >= 0 && (endKm?.signum() ?: 0) >= 0)
+    if (fare == null) {
+        require(!isPast && start != null && startKm != null && end == null && endKm == null)
+        require(minutes == null && km == null)
+        return
+    }
+    require(minutes != null && minutes >= 0 && km != null && km.signum() >= 0)
+    require((start == null) == (end == null) && (startKm == null) == (endKm == null))
+    require(isPast || (start != null && startKm != null))
+    require((start == null || !requireNotNull(end).isBefore(start)) && (measuredKm?.signum() ?: 0) >= 0)
+    val expected = FareCalculator.calculate(minutes, km, night, fare.charges, rates)
+    require(fare.snapshot() == expected.snapshot()) { "The receipt must match the billed trip." }
 }
 
 // SQLite permits multiple NULLs in a unique index. Only an active pickup occupies slot 1.
@@ -97,9 +181,13 @@ internal data class StoredTrip(
     val night: Boolean,
     val tariff: String,
     val receipt: String?,
+    @ColumnInfo(defaultValue = "''") val customerName: String,
+    @ColumnInfo(defaultValue = "0") val revision: Int,
 ) {
     fun toTrip() = Trip(
         id = id,
+        customerName = customerName,
+        revision = revision,
         isPast = isPast,
         date = LocalDate.parse(date),
         start = startAt?.let(ZonedDateTime::parse),
@@ -116,6 +204,8 @@ internal data class StoredTrip(
 
 private fun Trip.toRow() = StoredTrip(
     id = id,
+    customerName = customerName,
+    revision = revision,
     activeSlot = if (fare == null) 1 else null,
     isPast = isPast,
     date = date.toString(),

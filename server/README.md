@@ -40,6 +40,24 @@ The service creates the invitations table on startup. Existing rider accounts ke
 - Subscription choices add 1, 3, or 12 calendar months to the later of the current expiry and the current UTC time. Reuse a subscription request ID when retrying an activation. Each fleet receives one term per ID. Calls that omit the ID apply a new term each time. Plan activation records access only. Payment processing is deferred. After expiry, users can review history, owners can renew, and riders can finish active trips.
 - Each rider may have several assignments and one active trip. Owners see all the fleet's trips. Riders see their own trips. Each assignment snapshots the owner's percentage, initially 10%. The service calculates the fare from billable time, distance, night choice and additional charges using the [agreed tariff](../TRIP_APP_BRIEF.md#fare-agreement). The owner's share rounds half up to a paisa and the rider receives the exact remainder. Both users see the same saved amounts.
 
+## Customer names, corrections and audit history
+
+Send an optional `customerName` of up to 160 characters on `assign`, `start`, `complete` or `editTrip`. Omitting the field preserves an existing name. An empty string clears it. Customer names and prior values stay visible to the fleet owner and the assigned rider, including after a correction.
+
+Call `editTrip` with `tripId`, the integer `revision` returned by `state`, a fresh `requestId` and the fields for the current stage. Send timestamps with a UTC offset and kilometre values as decimal strings.
+
+| Stage | Who can edit | Fields to send alongside the optional name |
+| --- | --- | --- |
+| Assigned | Owner with an active plan | `pickup`, `destination`, `scheduledAt`, `notes` |
+| Active | Owner or assigned rider, including after plan expiry | `start`, `startKm` |
+| Completed | Owner or assigned rider with an active fleet plan | `start`, `startKm`, `end`, `endKm`, billable `minutes` and `km`, `night` and `charges` |
+
+Each charge contains a label and an integer amount in paise. The service recalculates the total and both shares from the corrected receipt using the original assignment percentage. The trip ID, assigned rider and stage remain unchanged.
+
+Reuse the same request ID and payload when retrying an edit. Send `revision` on `start` and `complete` too, so a stale device cannot overwrite someone else's changes. On a conflict (HTTP 409), refresh the trip before submitting a new correction. Older clients can still start and complete trips without sending a revision.
+
+The service creates the `trip_audit` table at startup. Existing trips start at revision zero with a blank name and empty history. Every assignment, start, completion and correction that changes a value appends one event in the same transaction as the trip update. The `audit` array in `state.trips` lists events oldest first. Each includes `action`, server UTC timestamp `at`, account name `actor`, `role`, and the changed fields in `before` and `after`. Newly recorded fields appear only in `after`. The API provides read-only access to these entries. Protect the SQLite database and its backups as they contain previous names and receipts.
+
 ## Verify the service
 
-Run `python3 -B -m unittest discover -s server -v` from the project root. Tests use temporary databases, a loopback HTTP server, a controlled clock, and in-memory SMS delivery. They cover competing invitations, role isolation, session revocation, subscription expiry, simultaneous starts, replayed requests, failed alerts, OTP limits and fare accounting.
+Run `python3 -B -m unittest discover -s server -v` from the project root. Tests use temporary databases, a loopback HTTP server, a controlled clock, and in-memory SMS delivery. They cover competing invitations, role isolation, session revocation, subscription expiry, simultaneous starts and edits, replayed requests, failed alerts, OTP limits, legacy receipts and audit rollback. The [HTTPS integration test](../integration/) verifies the Android client sees the same corrected fare and audit history on both accounts.

@@ -4,6 +4,14 @@
 
 [FleetDashboard](FleetDashboard.kt) presents fleet-wide dispatch and earnings to the owner. A rider sees assigned trips, one active ride at a time, and completed fares. [FleetForms](FleetForms.kt) handles plans, rider enrolment, assignment, and the owner’s percentage. Each assignment captures that percentage in basis points. Completed totals and shares are integer paise.
 
+## Customer names and edits
+
+[FleetAudit](FleetAudit.kt) formats each change for the shared [history view](../TripAudit.kt). Both the owner and the assigned rider see the same events, most recent first. Names are optional and limited to 160 characters. The owner can correct an unstarted assignment. Both users can edit an active pickup or a completed receipt. Completion and later corrections retain the percentage captured at assignment.
+
+The editor sends the displayed revision and a request ID with each correction. A conflicting edit requires a refresh. See the [service guide](../../../../../../../server/README.md#customer-names-corrections-and-audit-history) for role checks and history storage. The local demo stores its own history on this phone.
+
+The sign-in screen and dashboard use [UpdateButton](../UpdateButton.kt). The main manifest has no Fleet release yet. Install preview APKs manually from the [version table](../../../../../../../README.md#apk-versions).
+
 ## Rider enrolment and sessions
 
 The local demo adds a rider directly before the rider’s first sign-in. On a server, **Add rider** invites the verified phone number. A recipient can already have signed in if they have never activated their own plan. Only **Join fleet** adds the rider to the owner’s assignment list. A recipient can decline, an owner can cancel, and activating an owner plan clears incoming invitations.

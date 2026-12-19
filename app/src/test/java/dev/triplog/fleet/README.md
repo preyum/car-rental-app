@@ -19,3 +19,4 @@ Use the [server setup and invitation walkthrough](../../../../../../../README.md
 3. Assign a ride, finish it on the rider’s phone, then refresh the owner dashboard. Compare the customer fare and both shares.
 4. With another invited account, activate an owner plan and verify that incoming invitations clear.
 5. Sign in to the same account on two devices. Sign out on one and verify the other can still refresh. Repeat with the first phone offline and check that it returns to sign-in and warns that the server could not confirm revocation.
+6. On a completed ride, open **Edit trip** on both phones. Save a customer name and distance correction from one phone, then try to save the older draft from the other. Refresh and check that both receipts agree and **Change history** shows the first correction only. The [HTTPS test](../../../../../../../integration/) automates this check with two simulated clients.

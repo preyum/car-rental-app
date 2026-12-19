@@ -23,14 +23,18 @@ import dev.triplog.FareReview
 import dev.triplog.Trip
 import dev.triplog.TripEntry
 import dev.triplog.TripLog
+import dev.triplog.fare.ExtraCharge
+import dev.triplog.fare.FareCalculator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import java.math.BigDecimal
 import java.time.OffsetDateTime
 import java.time.format.DateTimeFormatter
+import java.util.UUID
 
 @Composable
 fun FleetApp() {
@@ -45,6 +49,7 @@ fun FleetApp() {
     var calculator by rememberSaveable { mutableStateOf(false) }
     var ride by rememberSaveable { mutableStateOf<Trip?>(null) }
     var review by rememberSaveable { mutableStateOf<Trip?>(null) }
+    var editRequestId by rememberSaveable { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     val editor = rememberSaveableStateHolder()
 
@@ -55,6 +60,7 @@ fun FleetApp() {
         }
         ride = null
         review = null
+        editRequestId = null
     }
 
     fun clearAccount() {
@@ -91,6 +97,7 @@ fun FleetApp() {
 
     fun request(action: suspend () -> Unit) {
         if (busy) return
+        val editing = ride != null
         busy = true
         scope.launch(Dispatchers.Main.immediate) {
             try {
@@ -100,9 +107,15 @@ fun FleetApp() {
                     val response = client.call("state")
                     val open = ride
                     if (open != null) {
-                        val expected = if (open.start == null) "assigned" else "active"
+                        val expected = when {
+                            open.fare != null -> "completed"
+                            open.start != null -> "active"
+                            else -> "assigned"
+                        }
                         val current = response.getJSONArray("trips").records().find { it.optString("id") == open.id }
-                        if (current?.optString("status") != expected) closeRide()
+                        if (current?.optString("status") != expected || current.optInt("revision") != open.revision) {
+                            closeRide()
+                        }
                     }
                     state = response
                     FleetNotifications.sync(context, response, client.isDemo)
@@ -111,10 +124,23 @@ fun FleetApp() {
                 throw e
             } catch (e: Exception) {
                 if (signedIn && !client.signedIn) clearAccount()
+                // If the write succeeded but the refresh failed, offer a reload instead of another submission.
+                if (editing && ride == null) state = null
                 error = e.message ?: "Could not save changes. Check your connection and try again."
             } finally {
                 busy = false
             }
+        }
+    }
+
+    fun saveRide(action: String, payload: () -> JSONObject) {
+        val original = ride ?: return
+        val editId = editRequestId
+        request {
+            val data = payload().put("tripId", original.id).put("revision", original.revision)
+            if (editId != null) data.put("requestId", editId)
+            client.call(if (editId == null) action else "editTrip", data)
+            closeRide()
         }
     }
 
@@ -161,14 +187,28 @@ fun FleetApp() {
         calculator -> FareCalculatorScreen { calculator = false }
         draft != null -> editor.SaveableStateProvider("review-" + draft.id) {
             FareReview(draft, { review = null }, { confirmed ->
-                request { client.call("complete", confirmed.completionRequest()) }
+                saveRide("complete") { confirmed.completionRequest() }
             }, busy)
+        }
+        current != null && editRequestId != null && current.start == null -> {
+            val original = account.getJSONArray("trips").records().first { it.getString("id") == current.id }
+            Surface(Modifier.fillMaxSize()) {
+                Column(Modifier.safeDrawingPadding().imePadding()) {
+                    TextButton(onClick = ::closeRide, enabled = !busy) { Text("Back") }
+                    Text("Edit assignment", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.headlineSmall)
+                    AssignmentForm(
+                        account.getJSONArray("riders").records(), emptyList(), original.getInt("shareBps"), busy,
+                        action = { _, fields -> saveRide("editTrip") { fields } },
+                        done = ::closeRide, original = original,
+                    )
+                }
+            }
         }
         current != null -> editor.SaveableStateProvider("entry-" + current.id) {
             TripEntry(current, ::closeRide, { trip ->
-                if (trip.end == null) request { client.call("start", trip.pickupRequest()) }
+                if (trip.end == null) saveRide("start") { trip.pickupRequest() }
                 else review = trip
-            }, busy)
+            }, busy, editPickup = editRequestId != null && current.fare == null)
         }
         else -> FleetDashboard(
             state = account,
@@ -176,6 +216,10 @@ fun FleetApp() {
             busy = busy,
             onAction = { action, params -> request { client.call(action, params) } },
             onRide = { item -> ride = item.asTrip() },
+            onEdit = { item ->
+                ride = item.asTrip()
+                editRequestId = UUID.randomUUID().toString()
+            },
             onRefresh = { request {} },
             onSignOut = ::signOut,
             onCalculator = { calculator = true },
@@ -190,15 +234,29 @@ fun FleetApp() {
     }
 }
 
-private fun JSONObject.asTrip(): Trip {
-    val pickup = Trip(id = getString("id"))
-    if (getString("status") != "active") return pickup
+internal fun JSONObject.asTrip(): Trip {
+    val assignment = Trip(
+        id = getString("id"), customerName = optString("customerName"), revision = optInt("revision"),
+    )
+    if (getString("status") == "assigned") return assignment
     val start = OffsetDateTime.parse(getString("start")).toZonedDateTime()
-    return pickup.copy(date = start.toLocalDate(), start = start, startKm = getString("startKm").toBigDecimal())
+    val pickup = assignment.copy(date = start.toLocalDate(), start = start, startKm = getString("startKm").toBigDecimal())
+    if (getString("status") == "active") return pickup
+    val minutes = getLong("minutes")
+    val km = getString("km").toBigDecimal()
+    val night = getBoolean("night")
+    val charges = getJSONArray("charges").records().map { line ->
+        ExtraCharge(BigDecimal.valueOf(line.getLong("paise"), 2), line.optString("label"))
+    }
+    return pickup.copy(
+        end = OffsetDateTime.parse(getString("end")).toZonedDateTime(),
+        endKm = getString("endKm").toBigDecimal(), minutes = minutes, km = km, night = night,
+        fare = FareCalculator.calculate(minutes, km, night, charges),
+    )
 }
 
 private fun Trip.pickupRequest(): JSONObject = JSONObject()
-    .put("tripId", id)
+    .put("customerName", customerName)
     .put("start", requireNotNull(start).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME))
     .put("startKm", requireNotNull(startKm).toPlainString())
 

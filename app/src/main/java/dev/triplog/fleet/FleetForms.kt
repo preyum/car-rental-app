@@ -17,6 +17,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import java.time.OffsetDateTime
+import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
@@ -145,13 +147,17 @@ internal fun ShareForm(current: Int, busy: Boolean, action: Action, done: () -> 
 @Composable
 internal fun AssignmentForm(
     riders: List<JSONObject>, trips: List<JSONObject>, share: Int, busy: Boolean, action: Action, done: () -> Unit,
+    original: JSONObject? = null,
 ) {
-    var selected by rememberSaveable { mutableStateOf(riders.firstOrNull()?.getString("id")) }
-    var pickup by rememberSaveable { mutableStateOf("") }
-    var destination by rememberSaveable { mutableStateOf("") }
-    var notes by rememberSaveable { mutableStateOf("") }
+    var selected by rememberSaveable { mutableStateOf(original?.getString("riderId") ?: riders.firstOrNull()?.getString("id")) }
+    var customerName by rememberSaveable { mutableStateOf(original?.optString("customerName").orEmpty()) }
+    var pickup by rememberSaveable { mutableStateOf(original?.getString("pickup").orEmpty()) }
+    var destination by rememberSaveable { mutableStateOf(original?.getString("destination").orEmpty()) }
+    var notes by rememberSaveable { mutableStateOf(original?.optString("notes").orEmpty()) }
     var time by rememberSaveable {
-        mutableStateOf(ZonedDateTime.now().plusMinutes(15).truncatedTo(ChronoUnit.MINUTES))
+        mutableStateOf(original?.let {
+            OffsetDateTime.parse(it.getString("scheduledAt")).atZoneSameInstant(ZoneId.systemDefault())
+        } ?: ZonedDateTime.now().plusMinutes(15).truncatedTo(ChronoUnit.MINUTES))
     }
     val requestId = rememberSaveable { UUID.randomUUID().toString() }
     var submitted by rememberSaveable { mutableStateOf(false) }
@@ -164,12 +170,15 @@ internal fun AssignmentForm(
     val context = LocalContext.current
     Form {
         Text("Rider", style = MaterialTheme.typography.titleMedium)
-        riders.forEach { rider ->
+        if (original != null) Text(original.getString("riderName"))
+        else riders.forEach { rider ->
             val id = rider.getString("id")
             Choice("${rider.getString("name")} · ${rider.getString("phone")}", "rider-$id", selected == id) {
                 selected = id
             }
         }
+        Field("Customer name (optional)", "customerName", customerName) { customerName = it }
+        if (customerName.length > 160) Text("Use up to 160 characters.", color = MaterialTheme.colorScheme.error)
         Field("Pickup location", "pickup", pickup) { pickup = it }
         Field("Destination", "destination", destination) { destination = it }
         Text("Scheduled pickup", style = MaterialTheme.typography.titleMedium)
@@ -195,17 +204,23 @@ internal fun AssignmentForm(
         }
         Field("Notes (optional)", "notes", notes) { notes = it }
         Text("Owner ${percentage(share)}% · Rider ${percentage(10000 - share)}%")
-        Submit("Assign trip", "saveAssignment",
-            !busy && pickup.isNotBlank() && destination.isNotBlank() && riders.any { it.getString("id") == selected },
+        Submit(if (original == null) "Assign trip" else "Save changes", "saveAssignment",
+            !busy && customerName.length <= 160 && pickup.isNotBlank() && destination.isNotBlank() &&
+                riders.any { it.getString("id") == selected },
         ) {
             submitted = true
-            action("assign", JSONObject()
-                .put("riderId", selected)
+            val previousTime = original?.getString("scheduledAt")
+            val scheduledAt = if (previousTime != null && OffsetDateTime.parse(previousTime).toInstant() == time.toInstant()) {
+                previousTime
+            } else time.toOffsetDateTime().format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+            val fields = JSONObject()
+                .put("customerName", customerName.trim())
                 .put("pickup", pickup.trim())
                 .put("destination", destination.trim())
-                .put("scheduledAt", time.toOffsetDateTime().format(DateTimeFormatter.ISO_OFFSET_DATE_TIME))
+                .put("scheduledAt", scheduledAt)
                 .put("notes", notes.trim())
-                .put("requestId", requestId))
+            if (original == null) action("assign", fields.put("riderId", selected).put("requestId", requestId))
+            else action("editTrip", fields)
         }
     }
 }
