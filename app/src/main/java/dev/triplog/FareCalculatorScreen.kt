@@ -169,11 +169,11 @@ private fun FareEditor(trip: Trip?, onBack: (() -> Unit)?, busy: Boolean, onConf
 
 @Composable
 fun FareDetail(
-    trip: Trip, onBack: () -> Unit, onEdit: (() -> Unit)? = null,
-    history: List<TripAuditEntry> = emptyList(),
+    trip: Trip, onBack: () -> Unit, onEdit: () -> Unit, history: List<TripAuditEntry>,
+    busy: Boolean, onPaid: () -> Unit,
 ) {
     val fare = requireNotNull(trip.fare)
-    FarePage("Trip receipt", onBack, busy = false) {
+    FarePage("Trip receipt", onBack, busy) {
         TotalPanel(
             title = "Confirmed fare",
             amount = fare.total,
@@ -181,8 +181,9 @@ fun FareDetail(
             tag = "savedTotal",
         )
         RecordedTrip(trip)
-        if (onEdit != null) {
-            OutlinedButton(onClick = onEdit, modifier = Modifier.fillMaxWidth().testTag("editTrip")) {
+        ReceiptPayment(trip.id, trip.revision, fare.total.rupees(), trip.paid, busy, onPaid)
+        if (!trip.paid) {
+            OutlinedButton(onClick = onEdit, enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("editTrip")) {
                 Text("Edit trip")
             }
         }

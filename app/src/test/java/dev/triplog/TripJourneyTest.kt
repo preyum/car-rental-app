@@ -117,6 +117,34 @@ class TripJourneyTest {
         ui.onNodeWithText("₹1880.00 → ₹2010.00").assertExists()
     }
 
+    @Test fun onlyExplicitPaymentConfirmationLocksAnExistingReceipt() {
+        awaitText("Add previous trip")
+        ui.onNodeWithText("Add previous trip").performClick()
+        edit("pastHours", "5")
+        edit("pastKm", "70")
+        tap("submitEntry")
+        tap("confirmFare")
+        awaitText("Due")
+        tap("markPaid")
+        ui.onNodeWithText("Mark ₹1,600 as paid?").assertExists()
+        ui.onNodeWithText("won’t be able to edit", substring = true).assertExists()
+        ui.onNodeWithText("Keep due").performClick()
+        ui.onNodeWithTag("editTrip").assertIsEnabled()
+        ui.onNodeWithTag("tripAudit").assertDoesNotExist()
+        tap("markPaid")
+        ui.onNodeWithTag("confirmPaid").performClick()
+        awaitText("Paid")
+        ui.activityRule.scenario.recreate()
+        awaitText("Paid")
+        ui.onNodeWithTag("markPaid").assertDoesNotExist()
+        ui.onNodeWithTag("editTrip").assertDoesNotExist()
+        openHistory()
+        ui.onNodeWithText("Due → Paid").assertExists()
+        tap("fareBack")
+        awaitText("Trip history")
+        ui.onNodeWithText("Paid").assertExists()
+    }
+
     @Test fun removingLastSavedChargeSurvivesRotationAndReturningToEntry() {
         awaitText("Add previous trip")
         ui.onNodeWithText("Add previous trip").performClick()

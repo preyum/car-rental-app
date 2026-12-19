@@ -6,6 +6,7 @@ Trip Log lets car rental staff record a trip, calculate the customer’s fare, a
 
 | Version | Android | What's included | APK |
 | --- | --- | --- | --- |
+| 1.2 | 8.0+ | Due and Paid badges, confirmation before locking a receipt, and payment history. | [Download Trip Log 1.2](https://github.com/preyum/car-rental-app/raw/refs/heads/main/apks/trip-log-v1.2-debug.apk) |
 | 1.1 | 8.0+ | Customer names, pickup and receipt edits, change history and in-app updates from main. | [Download Trip Log 1.1](https://github.com/preyum/car-rental-app/raw/refs/heads/main/apks/trip-log-v1.1-debug.apk) |
 | 2.1-preview | 8.0+ | [Fleet preview](https://github.com/preyum/car-rental-app/tree/preview/fleet#try-both-roles-on-one-phone) with customer names, assignment and receipt edits, and shared audit history. Manual download only. | [Download Fleet 2.1](https://github.com/preyum/car-rental-app/raw/refs/heads/preview/fleet/apks/trip-log-v2.1-preview-debug.apk) |
 | 2.0-preview | 8.0+ | [Separate fleet preview](https://github.com/preyum/car-rental-app/tree/preview/fleet#try-both-roles-on-one-phone) with owner and rider views, assignments, plans, and shared fares. | [Download fleet debug APK](https://github.com/preyum/car-rental-app/raw/refs/heads/preview/fleet/apks/trip-log-v2.0-preview-debug.apk) |
@@ -14,7 +15,7 @@ Trip Log lets car rental staff record a trip, calculate the customer’s fare, a
 
 ## Update Trip Log
 
-Install 1.1 once from the table above over your existing standalone app. Keep the old app installed so Android can preserve the local database. Earlier builds have no update button.
+On 1.0 or earlier, install 1.2 once from the table over the existing app. Keep the old app installed so Android can preserve the local database.
 
 From 1.1 onward, tap **Check for updates** on the home screen. The app checks the [release manifest](apks/updates.json) on `main`, downloads a newer matching APK and verifies it. If Android asks, allow installs from Trip Log, return to the app and approve the update. Trip records stay on the phone. The standalone app only needs Internet access for this check. Preview downloads in the table are excluded from automatic updates.
 
@@ -28,9 +29,13 @@ Use **Add previous trip** to record a finished journey. You can enter hours and 
 
 The minimum fare of ₹1,600 includes seven hours and 70 km. The app adds the larger of ₹160 per started extra hour and ₹16 per extra kilometre. A tie counts once. The [project brief](TRIP_APP_BRIEF.md) covers night charges, rounding and worked examples.
 
+## Record a payment
+
+New and existing receipts start as **Due**. Open a receipt after confirming the fare or from **Trip history**. Tap **Mark as paid** and check the amount in the warning. **Keep due** cancels without changing the trip. **Confirm paid** permanently locks the trip and the payment status. The receipt and change history stay available. This records a full payment received outside the app.
+
 ## Correct a trip
 
-Use **Edit pickup** while a trip is in progress. For a completed trip, open its receipt in **Trip history** and tap **Edit trip**. Correct the customer name, times, odometer readings or manual totals, then review the billable values, night charge and extras. Saving recalculates the fare on the same receipt. Backing out without saving leaves it unchanged.
+Use **Edit pickup** while a trip is in progress. For a completed trip that is still due, open its receipt in **Trip history** and tap **Edit trip**. Correct the customer name, times, odometer readings or manual totals, then review the billable values, night charge and extras. Saving recalculates the fare on the same receipt. Backing out without saving leaves it unchanged.
 
 Open **Change history** on a corrected receipt to see when each field changed and compare the old and new values. Offline edits are labelled **On this device** because the standalone app has no accounts. Old records start with an empty customer name.
 

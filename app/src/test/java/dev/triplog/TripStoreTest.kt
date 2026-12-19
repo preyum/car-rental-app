@@ -32,7 +32,7 @@ class TripStoreTest {
 
     private suspend fun withDatabase(block: suspend (TripStore) -> Unit) {
         val database = Room.databaseBuilder(context, TripStore::class.java, name)
-            .addMigrations(TripStore.migration1To2).build()
+            .addMigrations(TripStore.migration1To2, TripStore.migration2To3).build()
         try {
             block(database)
         } finally {
@@ -76,6 +76,33 @@ class TripStoreTest {
             assertEquals(BigDecimal("2070.25"), receipt.total)
             database.start(original.copy(id = "next"))
             assertEquals(2, database.all().size)
+        }
+    }
+
+    @Test fun paidReceiptCannotBeReopenedOrOverwrittenFromAnOldDraft() = runBlocking {
+        val due = Trip(isPast = true, minutes = 420, km = BigDecimal("70"),
+            fare = FareCalculator.calculate(420, BigDecimal("70"), false))
+        withDatabase { db ->
+            db.start(original)
+            assertTrue(runCatching { db.markPaid(original.id, 0) }.isFailure)
+            assertTrue(runCatching { db.confirm(due.copy(paid = true)) }.isFailure)
+            db.confirm(due)
+            db.edit(due.copy(customerName = "Asha"))
+            assertTrue(runCatching { db.markPaid(due.id, 0) }.isFailure)
+            val saved = db.all().single { it.id == due.id }
+            assertTrue(!saved.paid)
+            db.markPaid(due.id, saved.revision)
+            db.markPaid(due.id, saved.revision)
+            assertTrue(runCatching { db.edit(saved.copy(customerName = "Different")) }.isFailure)
+        }
+        withDatabase { db ->
+            val paid = db.all().single { it.id == due.id }
+            assertTrue(paid.paid)
+            assertEquals("Asha", paid.customerName)
+            assertEquals(2, paid.revision)
+            assertTrue(runCatching { db.edit(paid.copy(paid = false, customerName = "Changed")) }.isFailure)
+            assertTrue(runCatching { db.confirm(paid.copy(paid = false)) }.isFailure)
+            assertEquals(TripChange("Payment status", "Due", "Paid"), db.history(due.id).first().changes.single())
         }
     }
 
@@ -123,6 +150,7 @@ class TripStoreTest {
             assertEquals("Toll", past.fare?.charges?.single()?.label)
             assertEquals(BigDecimal("1680.00"), past.fare?.total)
             assertEquals(0, past.revision)
+            assertTrue(!past.paid)
             assertTrue(db.history(past.id).isEmpty())
             db.edit(past.copy(customerName = "Mira"))
             db.edit(active.copy(customerName = "Anil", startKm = BigDecimal("20005")))
