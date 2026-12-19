@@ -55,6 +55,7 @@ class FleetTest(unittest.TestCase):
         self.assignment = {
             "pickup": "Central", "destination": "Airport", "riderId": state["riders"][0]["id"],
             "scheduledAt": START["start"], "requestId": "example-1", "notes": "At the taxi stand",
+            "customerName": "  Anu  ",
         }
         self.call(self.owner, "assign", **self.assignment)
         self.trip = self.call(self.rider, "state")["trips"][0]["id"]
@@ -253,7 +254,12 @@ class FleetTest(unittest.TestCase):
         self.call(self.rider, "start", tripId=self.trip, **START)
         self.now += 28 * 86400
         self.assertFalse(self.call(self.rider, "state")["active"])
+        self.call(self.owner, "editTrip", tripId=self.trip, revision=2, requestId="pickup",
+                  customerName="Anu Das", **START)
         self.call(self.rider, "complete", tripId=self.trip, **FINISH)
+        with self.assertRaises(RpcError) as caught:
+            self.call(self.owner, "editTrip", tripId=self.trip, revision=4, requestId="late", **FINISH)
+        self.assertEqual(403, caught.exception.status)
         with self.assertRaises(RpcError):
             self.call(self.owner, "assign", **dict(self.assignment, requestId="new"))
         self.assertEqual("completed", self.call(self.owner, "state")["trips"][0]["status"])
@@ -291,6 +297,128 @@ class FleetTest(unittest.TestCase):
         self.assertEqual("Extra charge", receipt["charges"][1]["label"])
         self.assertEqual("5082", receipt["endKm"])
         self.assertEqual("80", receipt["km"])
+        self.assertEqual("Anu", receipt["customerName"])
+        self.assertEqual(["assign", "start", "complete"], [e["action"] for e in receipt["audit"]])
+
+    def test_edited_trip_preserves_actor_names_history_and_original_share(self):
+        self.setup_rider()
+        change = dict(self.assignment, tripId=self.trip, revision=1, requestId="route",
+                      riderId="different", pickup="Gate A", customerName="Anu Das")
+        with self.assertRaises(RpcError) as caught:
+            self.call(self.rider, "editTrip", **change)
+        self.assertEqual(403, caught.exception.status)
+        self.call(self.owner, "editTrip", **change)
+        with self.assertRaises(RpcError) as caught:
+            self.call(self.rider, "start", tripId=self.trip, revision=1, **START)
+        self.assertEqual(409, caught.exception.status)
+        self.call(self.rider, "start", tripId=self.trip, revision=2, **START)
+        self.call(self.owner, "editTrip", tripId=self.trip, requestId="pickup", revision=3,
+                  **dict(START, startKm="5001"))
+        with self.assertRaises(RpcError) as caught:
+            self.call(self.rider, "complete", tripId=self.trip, revision=3, **FINISH)
+        self.assertEqual(409, caught.exception.status)
+        self.call(self.rider, "complete", tripId=self.trip, revision=4, **FINISH)
+        self.call(self.owner, "setShare", shareBps=5000)
+        self.now += 120
+        edit = dict(FINISH, tripId=self.trip, requestId="edit", revision=5, km="90", customerName="Anu D.",
+                    actor="False actor", role="owner", audit=[], totalPaise=1, shareBps=5000)
+        self.call(self.rider, "editTrip", **edit)
+        self.fleet = Fleet(self.path, self.messages.__setitem__, lambda: self.now)
+        self.call(self.rider, "editTrip", **edit)
+        with self.assertRaises(RpcError) as caught:
+            self.call(self.rider, "editTrip", **dict(edit, km="100"))
+        self.assertEqual(409, caught.exception.status)
+        self.call(self.owner, "editTrip", **dict(edit, requestId="no-op", revision=6))
+        trip = self.call(self.owner, "state")["trips"][0]
+        self.assertEqual(trip, self.call(self.rider, "state")["trips"][0])
+        self.assertEqual(self.assignment["riderId"], trip["riderId"])
+        self.assertEqual("Anu D.", trip["customerName"])
+        self.assertEqual((225000, 22500, 202500), tuple(trip[k] for k in ("totalPaise", "ownerPaise", "riderPaise")))
+        self.assertEqual(6, trip["revision"])
+        self.assertEqual(6, len(trip["audit"]))
+        assignment, route, pickup, correction, completion, edit_event = trip["audit"]
+        self.assertEqual({}, assignment["before"])
+        self.assertEqual("Anu", assignment["after"]["customerName"])
+        self.assertEqual({"customerName": "Anu Das", "pickup": "Gate A"}, route["after"])
+        self.assertEqual("assigned", pickup["before"]["status"])
+        self.assertEqual("owner", correction["role"])
+        self.assertEqual("5001", completion["before"]["startKm"])
+        self.assertEqual("5000", completion["after"]["startKm"])
+        self.assertEqual("editTrip", edit_event["action"])
+        self.assertEqual(("rider", "Sam"), (edit_event["role"], edit_event["actor"]))
+        self.assertEqual(self.now, datetime.fromisoformat(edit_event["at"]).timestamp())
+        self.assertEqual(209000, edit_event["before"]["totalPaise"])
+        self.assertEqual(225000, edit_event["after"]["totalPaise"])
+        self.assertNotIn("charges", edit_event["after"])
+
+    def test_edit_and_audit_access_is_limited_to_owner_and_assigned_rider(self):
+        self.setup_rider()
+        self.call(self.rider, "start", tripId=self.trip, **START)
+        other_owner = self.login(OTHER)
+        self.call(other_owner, "subscribe", months=3)
+        invitation = self.invite(self.owner, "+919100000004", "Alex")
+        second = self.login("+919100000004")
+        self.call(second, "acceptInvitation", invitationId=invitation)
+        for account in (other_owner, second):
+            self.assertEqual([], self.call(account, "state")["trips"])
+            with self.assertRaises(RpcError) as caught:
+                self.call(account, "editTrip", tripId=self.trip, requestId="edit", revision=2, **START)
+            self.assertEqual(404, caught.exception.status)
+
+    def test_invalid_edits_and_failed_audit_leave_trip_unchanged(self):
+        self.setup_rider()
+        self.call(self.rider, "start", tripId=self.trip, **START)
+        self.call(self.rider, "complete", tripId=self.trip, **FINISH)
+        original = self.call(self.owner, "state")["trips"][0]
+        edit = dict(FINISH, tripId=self.trip, revision=3, requestId="update", customerName="")
+        for invalid in ({"endKm": "20"}, {"customerName": "a" * 161}, {"revision": True},
+                        {"customerName": None}, {"requestId": ""}):
+            with self.assertRaises(RpcError):
+                self.call(self.owner, "editTrip", **dict(edit, **invalid))
+        with patch("fleet.audit_trip", side_effect=RuntimeError("storage failure")):
+            with self.assertRaises(RuntimeError):
+                self.call(self.owner, "editTrip", **edit)
+        self.assertEqual(original, self.call(self.rider, "state")["trips"][0])
+        self.call(self.owner, "editTrip", **edit)
+        self.assertEqual("", self.call(self.rider, "state")["trips"][0]["customerName"])
+
+    def test_old_trips_start_with_empty_history_and_retain_receipt(self):
+        self.setup_rider()
+        self.call(self.rider, "start", tripId=self.trip, **START)
+        self.call(self.rider, "complete", tripId=self.trip, **FINISH)
+        with closing(self.fleet.connect()) as db, db:
+            db.execute("DROP TABLE trip_audit")
+            details = json.loads(db.execute("SELECT details FROM trips").fetchone()[0])
+            del details["customerName"]
+            db.execute("UPDATE trips SET details=?", (json.dumps(details),))
+        self.fleet = Fleet(self.path, self.messages.__setitem__, lambda: self.now)
+        old = self.call(self.rider, "state")["trips"][0]
+        self.assertEqual(("", 0, []), (old["customerName"], old["revision"], old["audit"]))
+        self.call(self.owner, "editTrip", tripId=self.trip, requestId="name", revision=0,
+                  customerName="Anu", **FINISH)
+        new = self.call(self.rider, "state")["trips"][0]
+        self.assertEqual(old["totalPaise"], new["totalPaise"])
+        self.assertEqual({"customerName": ""}, new["audit"][0]["before"])
+
+    def test_concurrent_edits_apply_one_revision(self):
+        self.setup_rider()
+        self.call(self.rider, "start", tripId=self.trip, **START)
+
+        def edit(pair):
+            account, name = pair
+            try:
+                self.call(account, "editTrip", tripId=self.trip, revision=2, requestId=name,
+                          customerName=name, **START)
+                return 200
+            except RpcError as error:
+                return error.status
+
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            results = list(workers.map(edit, [(self.owner, "Priya"), (self.rider, "Aman")]))
+        self.assertEqual([200, 409], sorted(results))
+        saved = self.call(self.owner, "state")["trips"][0]
+        self.assertEqual(3, saved["revision"])
+        self.assertEqual(saved["customerName"], saved["audit"][-1]["after"]["customerName"])
 
     def test_fare_and_rounding(self):
         for minutes, km, night, expected in [

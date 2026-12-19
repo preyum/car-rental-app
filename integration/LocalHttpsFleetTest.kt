@@ -121,12 +121,14 @@ class LocalHttpsFleetTest {
         val assignment = fields(
             "riderId" to riderId, "pickup" to "Office", "destination" to "Station",
             "scheduledAt" to pickup, "notes" to "Gate A", "requestId" to "ride1",
+            "customerName" to "Maya",
         )
         repeat(2) { owner.call("assign", assignment) }
         assertEquals(listOf(riderPhone), directory.resolve("alert").readLines())
         owner.call("setShare", fields("shareBps" to 2050))
         val trip = rider.onlyTrip()
         assertEquals("assigned", trip.getString("status"))
+        assertEquals("Maya", trip.getString("customerName"))
         val ride = fields("tripId" to trip.getString("id"), "start" to pickup, "startKm" to "5000")
         repeat(2) { rider.call("start", ride) }
         assertEquals("active", owner.onlyTrip().getString("status"))
@@ -138,6 +140,29 @@ class LocalHttpsFleetTest {
         rider.call("complete", ride)
         // A duplicate completion with different inputs must preserve the saved fare.
         rider.call("complete", ride.put("km", "200"))
+    }
+
+    private suspend fun checkCorrection(owner: FleetClient, rider: FleetClient, receipt: JSONObject) {
+        val correction = JSONObject(receipt, arrayOf(
+            "start", "end", "startKm", "endKm", "minutes", "night", "charges", "revision",
+        )).put("tripId", receipt.getString("id")).put("requestId", "correction")
+            .put("customerName", "Maya Shah").put("km", "90")
+        repeat(2) { owner.call("editTrip", correction) }
+        val stale = runCatching { rider.call("editTrip", correction.put("requestId", "stale")) }
+        assertEquals("Trip changed. Refresh and try again.", stale.exceptionOrNull()?.message)
+        val corrected = rider.onlyTrip()
+        assertEquals(owner.onlyTrip().toString(), corrected.toString())
+        assertEquals("Maya Shah", corrected.getString("customerName"))
+        assertEquals(225000L, corrected.getLong("totalPaise"))
+        assertEquals(22500L, corrected.getLong("ownerPaise"))
+        assertEquals(202500L, corrected.getLong("riderPaise"))
+        assertEquals(4, corrected.getInt("revision"))
+        val event = corrected.getJSONArray("audit").getJSONObject(3)
+        assertEquals("editTrip", event.getString("action"))
+        assertEquals("owner", event.getString("role"))
+        assertEquals("Maya", event.getJSONObject("before").getString("customerName"))
+        assertEquals(209000L, event.getJSONObject("before").getLong("totalPaise"))
+        assertEquals(225000L, event.getJSONObject("after").getLong("totalPaise"))
     }
 
     // Probe the server directly so clearing local preferences alone cannot pass this check.
@@ -189,6 +214,7 @@ class LocalHttpsFleetTest {
             assertEquals(209000L, receipt.getLong("totalPaise"))
             assertEquals(20900L, receipt.getLong("ownerPaise"))
             assertEquals(188100L, receipt.getLong("riderPaise"))
+            checkCorrection(owner, rider, receipt)
 
             checkSignOut(ownerToken, riderToken)
             assertEquals("owner", owner.call("state").getString("role"))

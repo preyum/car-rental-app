@@ -8,9 +8,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.security.MessageDigest
 import java.security.SecureRandom
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
+import java.util.Base64
 import java.util.UUID
 
 /** A self-contained workspace for trying both roles without sending SMS or making network requests. */
@@ -86,11 +88,11 @@ internal class PreviewFleet(
                         require(!accounts.has(number)) { "That phone already belongs to an account." }
                         accounts.put(number, account(number, request.required("name"), ownerPhone))
                     }
-                    "assign" -> assign(accounts, owner, request, active)
+                    "assign" -> assign(accounts, owner, request, active, current)
                 }
             }
-            "start", "complete" -> {
-                updateTrip(account, owner, request, active)
+            "start", "complete", "editTrip" -> {
+                if (!updateTrip(account, owner, request, active, current)) return JSONObject()
             }
             else -> error("Unknown fleet action.")
         }
@@ -117,7 +119,13 @@ internal class PreviewFleet(
         val visible = JSONArray()
         for (index in trips.length() - 1 downTo 0) {
             val trip = trips.getJSONObject(index)
-            if (isOwner || trip.getString("riderId") == account.getString("id")) visible.put(trip)
+            if (isOwner || trip.getString("riderId") == account.getString("id")) {
+                // Older demo trips have neither customer names nor events.
+                val events = trip.optJSONArray("audit") ?: JSONArray()
+                trip.remove("editRequests")
+                visible.put(trip.put("customerName", trip.optString("customerName"))
+                    .put("revision", events.length()).put("audit", events))
+            }
         }
         return JSONObject(account, arrayOf("name", "phone"))
             .put("role", if (isOwner) "owner" else "rider")
@@ -129,7 +137,9 @@ internal class PreviewFleet(
             .put("trips", visible)
     }
 
-    private fun assign(accounts: JSONObject, owner: JSONObject, request: JSONObject, active: Boolean) {
+    private fun assign(
+        accounts: JSONObject, owner: JSONObject, request: JSONObject, active: Boolean, current: OffsetDateTime,
+    ) {
         val trips = owner.getJSONArray("trips")
         val phone = owner.getString("phone")
         val id = request.required("requestId")
@@ -139,44 +149,64 @@ internal class PreviewFleet(
                 it.getString("id") == request.getString("riderId") &&
                     it.getString("ownerPhone") == phone && it.getString("phone") != phone
             } ?: error("Choose a rider in your fleet.")
-            trips.put(
-                JSONObject().put("id", UUID.randomUUID().toString())
-                    .put("riderId", rider.getString("id"))
-                    .put("riderName", rider.getString("name"))
-                    .put("requestId", id)
-                    .put("pickup", request.required("pickup"))
-                    .put("destination", request.required("destination"))
-                    .put("scheduledAt", request.timestamp("scheduledAt").toString())
-                    .put("notes", request.optString("notes").trim())
-                    .put("status", "assigned")
-                    .put("shareBps", owner.getInt("shareBps")),
-            )
+            val trip = JSONObject().put("id", UUID.randomUUID().toString())
+                .put("riderId", rider.getString("id"))
+                .put("riderName", rider.getString("name"))
+                .put("requestId", id)
+                .put("customerName", request.optionalText("customerName", 160))
+                .put("status", "assigned")
+                .put("shareBps", owner.getInt("shareBps"))
+            trip.setAssignment(request)
+            trip.recordChange("assign", owner, current, JSONObject())
+            trips.put(trip)
         }
     }
 
-    private fun updateTrip(account: JSONObject, owner: JSONObject, request: JSONObject, active: Boolean) {
+    private fun updateTrip(
+        account: JSONObject, owner: JSONObject, request: JSONObject, active: Boolean, current: OffsetDateTime,
+    ): Boolean {
         val trips = owner.getJSONArray("trips")
         val action = request.getString("action")
-        check(account != owner) { "Only the assigned rider can update this trip." }
-        val riderId = account.getString("id")
+        val accountId = account.getString("id")
         val trip = trips.objects().find {
-            it.getString("riderId") == riderId && it.getString("id") == request.getString("tripId")
+            it.getString("id") == request.getString("tripId") &&
+                (it.getString("riderId") == accountId || (account == owner && action == "editTrip"))
         } ?: error("This trip is unavailable.")
         val status = trip.getString("status")
+        if (action == "complete" && status == "completed") return false
+        if (action == "editTrip") {
+            check(status != "assigned" || account == owner) { "Only the owner can change an assignment." }
+            if (trip.seenEdit(accountId, request)) return false
+            check(status == "active" || active) { "An active owner subscription is required." }
+        }
+        if (action == "editTrip" || request.has("revision")) {
+            val revision = request.opt("revision")
+            check(revision is Int && revision == (trip.optJSONArray("audit")?.length() ?: 0)) {
+                "Trip changed. Refresh and try again."
+            }
+        }
+        if (!trip.has("customerName")) trip.put("customerName", "")
+        val before = JSONObject(trip, auditedFields)
         if (action == "start") {
-            if (status == "active") return
+            if (status == "active") return false
             check(status == "assigned") { "This trip is already complete." }
             check(active) { "Ask the owner to renew the subscription before starting." }
-            check(trips.objects().none { it.getString("riderId") == riderId && it.getString("status") == "active" }) {
+            check(trips.objects().none { it.getString("riderId") == accountId && it.getString("status") == "active" }) {
                 "Finish your current trip before starting another."
             }
-            trip.put("status", "active").put("start", request.timestamp("start").toString())
-                .put("startKm", request.km("startKm").toPlainString())
-        } else {
-            if (status == "completed") return
+            trip.put("status", "active")
+        } else if (action == "complete") {
             check(status == "active") { "Start this trip before confirming the fare." }
-            complete(trip, request)
+            trip.put("status", "completed")
         }
+        if (request.has("customerName")) trip.put("customerName", request.optionalText("customerName", 160))
+        when (trip.getString("status")) {
+            "assigned" -> trip.setAssignment(request)
+            "active" -> trip.put("start", request.timestamp("start").toString())
+                .put("startKm", request.km("startKm").toPlainString())
+            "completed" -> complete(trip, request)
+        }
+        return trip.recordChange(action, account, current, before)
     }
 
     private fun verify(request: JSONObject, accounts: JSONObject, current: OffsetDateTime): JSONObject {
@@ -219,12 +249,12 @@ internal class PreviewFleet(
         require(minutes >= 0) { "Enter a valid duration." }
         val km = request.km("km")
         val night = request.getBoolean("night")
-        val charges = request.getJSONArray("charges")
-        val lines = charges.objects().map {
+        val charges = JSONArray()
+        val lines = request.getJSONArray("charges").objects().map {
             val paise = it.getLong("paise")
             require(paise >= 0) { "Enter a valid amount." }
-            val charge = ExtraCharge(BigDecimal.valueOf(paise, 2), it.optString("label"))
-            it.put("label", charge.label)
+            val charge = ExtraCharge(BigDecimal.valueOf(paise, 2), it.optionalText("label", 1024))
+            charges.put(JSONObject().put("label", charge.label).put("paise", paise))
             charge
         }.toList()
         val fare = FareCalculator.calculate(minutes, km, night, lines)
@@ -245,8 +275,55 @@ private fun JSONArray.objects() = (0 until length()).asSequence().map { getJSONO
 private fun JSONObject.phone() = getString("phone").trim().also {
     require(it.matches(Regex("""\+[1-9][0-9]{6,14}"""))) { "Enter a phone number with its country code." }
 }
-private fun JSONObject.required(key: String) =
-    optString(key).trim().also { require(it.isNotBlank()) { "Complete all required fields." } }
+private fun JSONObject.required(key: String, limit: Int = 160) =
+    optionalText(key, limit).also { require(it.isNotBlank()) { "Complete all required fields." } }
+
+private fun JSONObject.optionalText(key: String, limit: Int): String {
+    if (!has(key)) return ""
+    val value = get(key)
+    require(value is String && value.length <= limit) { "Check the $key field. Limit it to $limit characters." }
+    return value.trim()
+}
+
+private fun JSONObject.setAssignment(request: JSONObject) {
+    put("pickup", request.required("pickup", 512))
+    put("destination", request.required("destination", 512))
+    put("scheduledAt", request.timestamp("scheduledAt").toString())
+    put("notes", request.optionalText("notes", 4096))
+}
+
+// The request map and the resulting trip are persisted together only after all validation succeeds.
+private fun JSONObject.seenEdit(accountId: String, request: JSONObject): Boolean {
+    val edits = optJSONObject("editRequests") ?: JSONObject()
+    val key = accountId + "/" + request.required("requestId")
+    val digest = MessageDigest.getInstance("SHA-256").digest(request.toString().toByteArray())
+    val hash = Base64.getEncoder().encodeToString(digest)
+    if (edits.has(key)) {
+        check(edits.getString(key) == hash) { "This request ID was used for a different edit." }
+        return true
+    }
+    put("editRequests", edits.put(key, hash))
+    return false
+}
+
+private val auditedFields = arrayOf(
+    "status", "riderName", "shareBps", "customerName", "pickup", "destination", "scheduledAt", "notes",
+    "start", "startKm", "end", "endKm", "minutes", "km", "night", "charges", "totalPaise", "ownerPaise", "riderPaise",
+)
+
+private fun JSONObject.recordChange(
+    action: String, account: JSONObject, current: OffsetDateTime, before: JSONObject,
+): Boolean {
+    val changed = auditedFields.filter { has(it) && get(it).toString() != before.opt(it)?.toString() }.toTypedArray()
+    if (changed.isEmpty()) return false
+    val events = optJSONArray("audit") ?: JSONArray()
+    val owner = account.getString("phone") == account.getString("ownerPhone")
+    val entry = JSONObject().put("action", action).put("at", current.toString())
+        .put("actor", account.getString("name")).put("role", if (owner) "owner" else "rider")
+        .put("before", JSONObject(before, changed)).put("after", JSONObject(this, changed))
+    put("audit", events.put(entry))
+    return true
+}
 
 private fun JSONObject.timestamp(key: String) = runCatching {
     OffsetDateTime.parse(getString(key))
