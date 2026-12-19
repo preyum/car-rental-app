@@ -1,6 +1,13 @@
 # Rental Trip Log for Android
 
-**Version 1.0.** One employee uses one Android phone to record a rental trip, calculate an itemised customer fare, and look it up later. The active pickup and confirmed receipts are stored locally and survive closing the app.
+**Version 1.1.** One employee uses one Android phone to record a rental trip, calculate an itemised customer fare, and look it up later. The active pickup and confirmed receipts are stored locally and survive closing the app.
+
+## Corrections and updates in 1.1
+
+- Enter an optional customer name of up to 160 characters. Earlier trips migrate with a blank name. Show the name alongside pickup details, history and the receipt.
+- Correct an active pickup or reopen a completed live or previous trip. Keep the trip ID and original tariff. Prefill recorded readings, billing overrides, additional charges and the night choice. Review the recalculated amount before saving.
+- Record each correction with its time and old and new values in the same transaction. Cancelled edits and unchanged values add no events. Offline records identify the device as the source. Stale drafts cannot overwrite newer edits.
+- Keep recording available offline. A manual update check downloads only a newer, matching, verified APK published on `main`. Android handles installation approval. See the [update guide](README.md#update-trip-log).
 
 ## Fare agreement
 
@@ -55,7 +62,7 @@ Use a Room database on the device. Store money in paise and duration in minutes.
 
 One phone has at most one active live trip. A late start assumes the employee can supply the original pickup details. When only totals are available, the previous-trip form can record them. Time rounding applies only to the extra time for billing. Keep the actual duration in minutes. Preserve entered distance precision when calculating the kilometre extra and round money to paise.
 
-Version 1.0 uses manual odometer entry and a fixed tariff. The Kotlin app uses Jetpack Compose and Room. It runs offline without a hosted service or paid API. Custom rates, camera recognition, account management and payment collection are outside this version.
+Version 1.1 uses manual odometer entry and a fixed tariff. The Kotlin app uses Jetpack Compose and Room. Trip logging runs offline without a hosted service or paid API. Custom rates, camera recognition, account management and payment collection are outside the standalone edition.
 
 ## Verification
 

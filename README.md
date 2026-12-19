@@ -6,19 +6,32 @@ Trip Log lets car rental staff record a trip, calculate the customer’s fare, a
 
 | Version | Android | What's included | APK |
 | --- | --- | --- | --- |
+| 1.1 | 8.0+ | Customer names, pickup and receipt edits, change history and in-app updates from main. | [Download Trip Log 1.1](https://github.com/preyum/car-rental-app/raw/refs/heads/main/apks/trip-log-v1.1-debug.apk) |
 | 2.0-preview | 8.0+ | [Separate fleet preview](https://github.com/preyum/car-rental-app/tree/preview/fleet#try-both-roles-on-one-phone) with owner and rider views, assignments, plans, and shared fares. | [Download fleet debug APK](https://github.com/preyum/car-rental-app/raw/refs/heads/preview/fleet/apks/trip-log-v2.0-preview-debug.apk) |
 | 1.0 | 8.0+ | Live pickup and drop-off, restart recovery, previous trips, billable overrides, and saved receipts. | [Download debug APK](https://github.com/preyum/car-rental-app/raw/refs/heads/main/apks/trip-log-v1.0-debug.apk) |
 | 0.1 | 8.0+ | Offline fare calculator with itemised time and distance extras, an optional night charge, and editable additional charges. | [Download debug APK](https://github.com/preyum/car-rental-app/raw/refs/heads/main/apks/trip-log-v0.1-debug.apk) |
 
+## Update Trip Log
+
+Install 1.1 once from the table above over your existing standalone app. Keep the old app installed so Android can preserve the local database. Earlier builds have no update button.
+
+From 1.1 onward, tap **Check for updates** on the home screen. The app checks the [release manifest](apks/updates.json) on `main`, downloads a newer matching APK and verifies it. If Android asks, allow installs from Trip Log, return to the app and approve the update. Trip records stay on the phone. The standalone app only needs Internet access for this check. Preview downloads in the table are excluded from automatic updates.
+
 ## Record a trip
 
-1. Tap **Start a trip**. Check the pickup date and time, enter the starting odometer, and tap **Start trip**. If you started driving earlier, enter the original pickup details.
+1. Tap **Start a trip**. Enter the customer's name if known, check the pickup date and time, enter the starting odometer, and tap **Start trip**. If you started driving earlier, enter the original pickup details.
 2. At drop-off, tap **Resume trip**. Check the end time and ending odometer, then tap **Review fare**. You can correct the readings or adjust the billable duration and distance while keeping the measurements.
 3. Check the night charge, add any tolls or other charges, and tap **Confirm fare**. Reopen the receipt from **Trip history**.
 
 Use **Add previous trip** to record a finished journey. You can enter hours and minutes or use both timestamps, and enter kilometres or use both odometer readings. **Fare calculator** gives a quick quote without saving a trip.
 
 The minimum fare of ₹1,600 includes seven hours and 70 km. The app adds the larger of ₹160 per started extra hour and ₹16 per extra kilometre. A tie counts once. The [project brief](TRIP_APP_BRIEF.md) covers night charges, rounding and worked examples.
+
+## Correct a trip
+
+Use **Edit pickup** while a trip is in progress. For a completed trip, open its receipt in **Trip history** and tap **Edit trip**. Correct the customer name, times, odometer readings or manual totals, then review the billable values, night charge and extras. Saving recalculates the fare on the same receipt. Backing out without saving leaves it unchanged.
+
+Open **Change history** on a corrected receipt to see when each field changed and compare the old and new values. Offline edits are labelled **On this device** because the standalone app has no accounts. Old records start with an empty customer name.
 
 ## Build and test
 
@@ -29,7 +42,7 @@ Use JDK 17 or 21 and Android SDK Platform 35. Open the project in Android Studio
 ./gradlew :app:testDebugUnitTest :app:lintDebug
 ```
 
-The build writes the APK to `app/build/outputs/apk/debug/app-debug.apk`. See the [Android module](app/) for source locations and the [test guide](app/src/test/) for verification steps.
+The build writes the APK to `app/build/outputs/apk/debug/app-debug.apk`. See the [Android module](app/) for source locations, the [test guide](app/src/test/) for verification steps and the [APK guide](apks/) to prepare an update.
 
 ## Codex skills
 
