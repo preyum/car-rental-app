@@ -12,6 +12,10 @@ The editor sends the displayed revision and a request ID with each correction. A
 
 The sign-in screen and dashboard use [UpdateButton](../UpdateButton.kt). The main manifest has no Fleet release yet. Install preview APKs manually from the [version table](../../../../../../../README.md#apk-versions).
 
+## Customer fare totals
+
+[TripHistory](../TripHistory.kt) sums the full fares of completed trips available to this account. The owner sees the entire fleet. A rider sees only their rides. Both date controls use the pickup date in the recorded time zone, including overnight trips. The Paid and Due filters narrow the completed list. Open trips and all-time earnings stay visible. Signing out clears the filters.
+
 ## Paid receipts
 
 Both roles use [ReceiptPayment](../ReceiptPayment.kt) on completed trips. Only a confirmed action sends `markPaid` with the current trip revision. The demo and [fleet service](../../../../../../../server/README.md#record-payment) each enforce the permanent lock, preserve the fare and shares, and record the change in history.

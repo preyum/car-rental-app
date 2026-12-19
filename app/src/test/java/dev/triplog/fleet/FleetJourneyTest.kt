@@ -39,7 +39,14 @@ class FleetJourneyTest {
         find(tag).performClick()
     }
 
+    private fun balances(collected: String, due: String) {
+        ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag("collectedTotal"))
+        ui.onNodeWithTag("collectedTotal").assertTextEquals(collected)
+        ui.onNodeWithTag("dueTotal").assertTextEquals(due)
+    }
+
     private fun verifyReceipt() {
+        balances("₹0", "₹1,792")
         openDashboardItem("tripDetail")
         ui.onNodeWithText("Customer fare").assertExists()
         ui.onNodeWithText("₹1,792").assertExists()
@@ -89,6 +96,7 @@ class FleetJourneyTest {
         find("startKm").performTextReplacement("12001")
         find("submitEntry").performClick()
         find("dashboardSignOut")
+        balances("₹0", "₹0")
         openDashboardItem("finishRide")
         find("startKm").assertTextContains("12001")
         find("endKm").performTextReplacement("12083")
@@ -113,9 +121,19 @@ class FleetJourneyTest {
         find("distance").performTextReplacement("90")
         ui.onNodeWithTag("fareTotal").assertTextEquals("₹1,920")
         find("confirmFare").performClick()
+        find("dashboardSignOut")
+        balances("₹0", "₹1,920")
+        ui.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
         find("dashboardSignOut").performClick()
 
         login(rider)
+        balances("₹0", "₹1,920")
+        openDashboardItem("historyDates")
+        ui.onNodeWithText("Today").performClick()
+        openDashboardItem("filterPaid")
+        ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("No trips match these filters."))
+        ui.onNodeWithTag("tripDetail").assertDoesNotExist()
+        openDashboardItem("filterDue")
         openDashboardItem("tripDetail")
         ui.onNodeWithText("Customer · Riya Sen").assertExists()
         ui.onNodeWithText("₹1,920").assertExists()
@@ -128,8 +146,15 @@ class FleetJourneyTest {
         ui.onNodeWithText("Mark ₹1,920 as paid?").assertExists()
         find("confirmPaid").performClick()
         find("dashboardBack").performClick()
+        balances("₹1,920", "₹0")
+        ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag("filterDue"))
+        ui.onNodeWithTag("filterDue").assertIsSelected()
+        ui.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
         find("dashboardSignOut").performClick()
         login(owner)
+        balances("₹1,920", "₹0")
+        ui.onNodeWithTag("dateFilter").assertTextContains("All dates")
+        openDashboardItem("filterPaid")
         openDashboardItem("tripDetail")
         ui.onNodeWithText("Paid").assertExists()
         ui.onNodeWithTag("editCompletedTrip").assertDoesNotExist()

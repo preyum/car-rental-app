@@ -6,7 +6,7 @@ Run the fleet checks from the repository root.
 ./gradlew :app:testDebugUnitTest --tests 'dev.triplog.fleet.*'
 ```
 
-[FleetJourneyTest](FleetJourneyTest.kt) drives both roles through the Android screens and verifies the same itemised fare and split. [FleetClientTest](FleetClientTest.kt) exercises local phone verification, plan access, owner and rider permissions, and saved fare shares. [AssignmentNotificationTest](AssignmentNotificationTest.kt) checks that denied notifications can be delivered after permission is granted and that refreshing does not repeat an alert.
+[FleetJourneyTest](FleetJourneyTest.kt) drives both roles through the Android screens and verifies the same itemised fare and split. It also checks the customer balances during a ride, after a correction and after payment, the combined date and payment filters, and the reset on sign-out. [FleetClientTest](FleetClientTest.kt) exercises local phone verification, plan access, owner and rider permissions, and saved fare shares. [AssignmentNotificationTest](AssignmentNotificationTest.kt) checks that denied notifications can be delivered after permission is granted and that refreshing does not repeat an alert.
 
 [InvitationTest](InvitationTest.kt) checks the dashboard actions for accepting, declining and cancelling an invitation and the switch to the rider view. The [server tests](../../../../../../../server/README.md#verify-the-service) exercise the HTTP service separately.
 

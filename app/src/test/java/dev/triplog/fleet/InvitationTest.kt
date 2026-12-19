@@ -32,7 +32,7 @@ class InvitationTest {
             ui.activity.setContent {
                 FleetDashboard(state.value, false, false, { action, fields ->
                     actions.add(action to fields.getString("invitationId"))
-                }, {}, {}, {}, {})
+                }, {}, {}, {}, {}, dev.triplog.HistoryFilter(), {})
             }
         }
         ui.onNodeWithText("Fleet invitations").assertIsDisplayed()

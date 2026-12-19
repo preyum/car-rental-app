@@ -13,8 +13,8 @@ android {
         applicationId = "dev.triplog.fleet"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "2.2-preview"
+        versionCode = 9
+        versionName = "2.3-preview"
     }
 
     buildFeatures { compose = true }

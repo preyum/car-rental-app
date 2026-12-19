@@ -1,13 +1,15 @@
 # Trip Log for Android
 
-Trip Log records rental trips and calculates itemised fares. **Version 1.2** is the offline trip log on `main`. **2.2-preview** adds owner and rider accounts on `preview/fleet`. You can install both builds on the same phone. Each keeps its own data.
+Trip Log records rental trips and calculates itemised fares. **Version 1.3** is the offline trip log on `main`. **2.3-preview** adds owner and rider accounts on `preview/fleet`. You can install both builds on the same phone. Each keeps its own data.
 
 ## APK versions
 
 | Version | Android | What's included | APK |
 | --- | --- | --- | --- |
+| 1.3 | 8.0+ | Home totals for collected and due fares, payment filters and date ranges. | [Download Trip Log 1.3](https://github.com/preyum/car-rental-app/raw/refs/heads/main/apks/trip-log-v1.3-debug.apk) |
 | 1.2 | 8.0+ | Due and Paid badges, confirmation before locking a receipt, and payment history. | [Download Trip Log 1.2](https://github.com/preyum/car-rental-app/raw/refs/heads/main/apks/trip-log-v1.2-debug.apk) |
 | 1.1 | 8.0+ | Customer names, pickup and receipt edits, change history and in-app updates from main. | [Download Trip Log 1.1](https://github.com/preyum/car-rental-app/raw/refs/heads/main/apks/trip-log-v1.1-debug.apk) |
+| 2.3-preview | 8.0+ | [Fleet preview](https://github.com/preyum/car-rental-app/tree/preview/fleet#try-both-roles-on-one-phone) with owner and rider collection totals, payment filters and date ranges. Manual download only. | [Download Fleet 2.3](https://github.com/preyum/car-rental-app/raw/refs/heads/preview/fleet/apks/trip-log-v2.3-preview-debug.apk) |
 | 2.2-preview | 8.0+ | [Fleet preview](https://github.com/preyum/car-rental-app/tree/preview/fleet#try-both-roles-on-one-phone) with shared payment status and locked paid receipts. Manual download only. | [Download Fleet 2.2](https://github.com/preyum/car-rental-app/raw/refs/heads/preview/fleet/apks/trip-log-v2.2-preview-debug.apk) |
 | 2.1-preview | 8.0+ | [Fleet preview](https://github.com/preyum/car-rental-app/tree/preview/fleet#try-both-roles-on-one-phone) with customer names, assignment and receipt edits, and shared audit history. Manual download only. | [Download Fleet 2.1](https://github.com/preyum/car-rental-app/raw/refs/heads/preview/fleet/apks/trip-log-v2.1-preview-debug.apk) |
 | 2.0-preview | 8.0+ | [Separate fleet preview](https://github.com/preyum/car-rental-app/tree/preview/fleet#try-both-roles-on-one-phone) with owner and rider views, assignments, plans, and shared fares. | [Download fleet debug APK](https://github.com/preyum/car-rental-app/raw/refs/heads/preview/fleet/apks/trip-log-v2.0-preview-debug.apk) |
@@ -46,7 +48,7 @@ Open **Change history** on an assignment or receipt to see who made each change,
 
 ## Update Trip Log
 
-Install Fleet 2.2 manually over your older Fleet build to keep demo data. **Check for updates** on the sign-in screen and dashboard accepts only the same edition from the [main release manifest](https://github.com/preyum/car-rental-app/blob/main/apks/updates.json). No Fleet build is published on main yet. The standalone 1.2 app checks for its own updates.
+Install Fleet 2.3 manually over your older Fleet build to keep demo data. **Check for updates** on the sign-in screen and dashboard accepts only the same edition from the [main release manifest](https://github.com/preyum/car-rental-app/blob/main/apks/updates.json). No Fleet build is published on main yet. The standalone 1.3 app checks for its own updates.
 
 ## Record a trip
 
@@ -59,6 +61,14 @@ In the fleet preview, choose **Offline trip log** on the sign-in screen for the 
 Use **Add previous trip** to record a finished journey. You can enter hours and minutes or use both timestamps, and enter kilometres or use both odometer readings. **Fare calculator** gives a quick quote without saving a trip.
 
 The minimum fare of ₹1,600 includes seven hours and 70 km. The app adds the larger of ₹160 per started extra hour and ₹16 per extra kilometre. A tie counts once. The [project brief](TRIP_APP_BRIEF.md) covers night charges, rounding and worked examples.
+
+## Filter trip history
+
+On Fleet dashboards, owners see customer fares for their fleet and riders see their own trips. Both roles can choose dates beside **Customer fares** or **Completed trips**. The earnings card shows the account’s all-time share. Changing dates leaves open assignments, dispatch and earnings unchanged.
+
+On Home, **Total collected** adds up paid receipts and **Total due** adds up unpaid receipts. Tap **All dates** to choose **Today**, **This month** or a custom range. Both endpoints count. Each receipt belongs to its pickup date or the date entered for a manual trip, even if payment came later.
+
+In **Completed trips** or the offline **Trip history**, tap **Paid** or **Due** to narrow the list. The counts and both totals still cover the selected dates. Tap **All** to see both groups again. Trips in progress and unsaved quotes never count.
 
 ## Record a payment
 

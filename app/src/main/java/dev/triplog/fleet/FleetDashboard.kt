@@ -15,6 +15,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import dev.triplog.EmptyHistory
+import dev.triplog.FareSummary
+import dev.triplog.HistoryControls
+import dev.triplog.HistoryFilter
 import dev.triplog.TripAuditLog
 import dev.triplog.PaymentBadge
 import dev.triplog.ReceiptPayment
@@ -51,7 +55,7 @@ private enum class FleetPage(val title: String) {
 }
 
 @Composable
-fun FleetDashboard(
+internal fun FleetDashboard(
     state: JSONObject,
     demo: Boolean,
     busy: Boolean,
@@ -60,6 +64,8 @@ fun FleetDashboard(
     onRefresh: () -> Unit,
     onSignOut: () -> Unit,
     onCalculator: () -> Unit,
+    filter: HistoryFilter,
+    onFilter: (HistoryFilter) -> Unit,
     onEdit: (JSONObject) -> Unit = {},
 ) {
     val owner = state.getString("role") == "owner"
@@ -107,6 +113,12 @@ fun FleetDashboard(
                 .sortedByDescending { OffsetDateTime.parse(it.getString("end")).toInstant() }
             val earningKey = if (owner) "ownerPaise" else "riderPaise"
             val earnings = completed.sumOf { it.getLong(earningKey) }
+            val history = filter.summarize(
+                completed,
+                date = { OffsetDateTime.parse(it.getString("start")).toLocalDate() },
+                paid = { it.optBoolean("paid") },
+                amount = { BigDecimal.valueOf(it.getLong("totalPaise"), 2) },
+            )
             val riding = pending.any { it.getString("status") == "active" }
             LazyColumn(
                 modifier = area,
@@ -158,7 +170,7 @@ fun FleetDashboard(
                     item {
                         Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(20.dp)) {
                             Column(Modifier.fillMaxWidth().padding(18.dp)) {
-                                Text("My earnings", style = MaterialTheme.typography.labelLarge)
+                                Text("My earnings · all time", style = MaterialTheme.typography.labelLarge)
                                 Text(money(earnings), style = MaterialTheme.typography.headlineLarge,
                                     fontWeight = FontWeight.Bold)
                                 Text("${completed.size} completed · ${pending.size} open")
@@ -169,6 +181,7 @@ fun FleetDashboard(
                         Text("Ask the owner to renew the plan to start new rides. You can finish a ride in progress.")
                     }
                 }
+                item { FareSummary(history, filter, onFilter) }
                 item { Heading(if (owner) "Dispatch" else "My assignments") }
                 if (pending.isEmpty()) item {
                     Text(if (owner) "No open trips." else "No open rides. New assignments will appear here.",
@@ -206,9 +219,9 @@ fun FleetDashboard(
                         LabeledValue(rider.getString("name"), rider.getString("phone"))
                     }
                 }
-                item { Heading("Completed trips") }
-                if (completed.isEmpty()) item { Text("Confirmed fares and earnings will appear here.") }
-                items(completed, key = { it.getString("id") }) { trip ->
+                item { HistoryControls("Completed trips", history, filter, onFilter, repeatDates = true) }
+                if (history.visible.isEmpty()) item { EmptyHistory(filter, onFilter) }
+                items(history.visible, key = { it.getString("id") }) { trip ->
                     Column(
                         Modifier.fillMaxWidth().testTag("tripDetail").clickable {
                             detailId = trip.getString("id")
@@ -219,7 +232,8 @@ fun FleetDashboard(
                         LabeledValue(trip.getString("riderName"), money(trip.getLong("totalPaise")))
                         Customer(trip)
                         Text("${trip.getString("pickup")} → ${trip.getString("destination")}")
-                        Text(localStamp(trip.getString("end")), style = MaterialTheme.typography.bodyMedium)
+                        val pickup = OffsetDateTime.parse(trip.getString("start")).format(tripStamp)
+                        Text("Pickup · $pickup", style = MaterialTheme.typography.bodyMedium)
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text("My share · ${money(trip.getLong(earningKey))}", Modifier.weight(1f),
                                 color = MaterialTheme.colorScheme.primary)
@@ -267,7 +281,7 @@ private fun OwnerSummary(
     val active = state.getBoolean("active")
     Surface(shape = RoundedCornerShape(20.dp), color = Color(0xFF174936), contentColor = Color.White) {
         Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Owner earnings", style = MaterialTheme.typography.labelLarge)
+            Text("Owner earnings · all time", style = MaterialTheme.typography.labelLarge)
             Text(money(earnings), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
             val riders = if (riderCount == 1) "1 rider" else "$riderCount riders"
             val trips = if (tripCount == 1) "1 open trip" else "$tripCount open trips"

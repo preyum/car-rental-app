@@ -47,7 +47,7 @@ private val chargeSaver = listSaver<List<ChargeInput>, String>(
 private val decimalPattern = Regex("""(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)""")
 private fun String.decimal(): BigDecimal? = takeIf { decimalPattern.matches(it) }?.toBigDecimalOrNull()
 private fun String.rupeeAmount(): BigDecimal? = decimal()?.takeIf { it.scale() <= 2 }
-private fun BigDecimal.rupees(): String {
+internal fun BigDecimal.rupees(): String {
     val number = NumberFormat.getNumberInstance(Locale.forLanguageTag("en-IN")).apply {
         minimumFractionDigits = if (stripTrailingZeros().scale() > 0) 2 else 0
         maximumFractionDigits = 2

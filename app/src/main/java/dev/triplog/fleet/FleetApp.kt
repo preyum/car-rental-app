@@ -20,6 +20,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import dev.triplog.FareCalculatorScreen
 import dev.triplog.FareReview
+import dev.triplog.HistoryFilter
 import dev.triplog.Trip
 import dev.triplog.TripEntry
 import dev.triplog.TripLog
@@ -47,6 +48,7 @@ fun FleetApp() {
     var signedIn by remember { mutableStateOf(client.signedIn) }
     var offline by rememberSaveable { mutableStateOf(false) }
     var calculator by rememberSaveable { mutableStateOf(false) }
+    var historyFilter by rememberSaveable { mutableStateOf(HistoryFilter()) }
     var ride by rememberSaveable { mutableStateOf<Trip?>(null) }
     var review by rememberSaveable { mutableStateOf<Trip?>(null) }
     var editRequestId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -67,6 +69,7 @@ fun FleetApp() {
         FleetNotifications.clear(context)
         state = null
         signedIn = false
+        historyFilter = HistoryFilter()
         calculator = false
         closeRide()
     }
@@ -212,6 +215,8 @@ fun FleetApp() {
         }
         else -> FleetDashboard(
             state = account,
+            filter = historyFilter,
+            onFilter = { historyFilter = it },
             demo = client.isDemo,
             busy = busy,
             onAction = { action, params -> request { client.call(action, params) } },
