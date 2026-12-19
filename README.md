@@ -1,12 +1,14 @@
 # Trip Log for Android
 
-Trip Log records rental trips and calculates itemised fares. **Version 1.1** is the offline trip log on `main`. **2.1-preview** adds owner and rider accounts on `preview/fleet`. You can install both builds on the same phone. Each keeps its own data.
+Trip Log records rental trips and calculates itemised fares. **Version 1.2** is the offline trip log on `main`. **2.2-preview** adds owner and rider accounts on `preview/fleet`. You can install both builds on the same phone. Each keeps its own data.
 
 ## APK versions
 
 | Version | Android | What's included | APK |
 | --- | --- | --- | --- |
+| 1.2 | 8.0+ | Due and Paid badges, confirmation before locking a receipt, and payment history. | [Download Trip Log 1.2](https://github.com/preyum/car-rental-app/raw/refs/heads/main/apks/trip-log-v1.2-debug.apk) |
 | 1.1 | 8.0+ | Customer names, pickup and receipt edits, change history and in-app updates from main. | [Download Trip Log 1.1](https://github.com/preyum/car-rental-app/raw/refs/heads/main/apks/trip-log-v1.1-debug.apk) |
+| 2.2-preview | 8.0+ | [Fleet preview](https://github.com/preyum/car-rental-app/tree/preview/fleet#try-both-roles-on-one-phone) with shared payment status and locked paid receipts. Manual download only. | [Download Fleet 2.2](https://github.com/preyum/car-rental-app/raw/refs/heads/preview/fleet/apks/trip-log-v2.2-preview-debug.apk) |
 | 2.1-preview | 8.0+ | [Fleet preview](https://github.com/preyum/car-rental-app/tree/preview/fleet#try-both-roles-on-one-phone) with customer names, assignment and receipt edits, and shared audit history. Manual download only. | [Download Fleet 2.1](https://github.com/preyum/car-rental-app/raw/refs/heads/preview/fleet/apks/trip-log-v2.1-preview-debug.apk) |
 | 2.0-preview | 8.0+ | [Separate fleet preview](https://github.com/preyum/car-rental-app/tree/preview/fleet#try-both-roles-on-one-phone) with owner and rider views, assignments, plans, and shared fares. | [Download fleet debug APK](https://github.com/preyum/car-rental-app/raw/refs/heads/preview/fleet/apks/trip-log-v2.0-preview-debug.apk) |
 | 1.0 | 8.0+ | Live pickup and drop-off, restart recovery, previous trips, billable overrides, and saved receipts. | [Download debug APK](https://github.com/preyum/car-rental-app/raw/refs/heads/main/apks/trip-log-v1.0-debug.apk) |
@@ -38,13 +40,13 @@ Tap **Refresh** to check assignments immediately. Android schedules periodic che
 
 ## Correct a shared trip
 
-Owners can enter an optional customer name on assignment and use **Edit assignment** to correct the name, locations, scheduled time or notes before pickup. The assigned rider and owner can **Edit pickup** during a ride. On a completed receipt, choose **Edit trip**, check the revised bill and tap **Save changes**. A current plan is required to edit assignments and completed receipts.
+Owners can enter an optional customer name on assignment and use **Edit assignment** to correct the name, locations, scheduled time or notes before pickup. The assigned rider and owner can **Edit pickup** during a ride. On a completed receipt that is still due, choose **Edit trip**, check the revised bill and tap **Save changes**. A current plan is required to edit assignments and completed receipts.
 
 Open **Change history** on an assignment or receipt to see who made each change, when it happened and the previous and new values. Both parties see the same updated fare and split, calculated using the original owner's percentage. If another person saved first, go back, refresh and reopen the trip before correcting it. Update the [server](server/) before using these features on two phones.
 
 ## Update Trip Log
 
-Install Fleet 2.1 manually over Fleet 2.0 to keep demo data. **Check for updates** on the sign-in screen and dashboard accepts only the same edition from the [main release manifest](https://github.com/preyum/car-rental-app/blob/main/apks/updates.json). No Fleet build is published on main yet. The standalone 1.1 app checks for its own updates.
+Install Fleet 2.2 manually over your older Fleet build to keep demo data. **Check for updates** on the sign-in screen and dashboard accepts only the same edition from the [main release manifest](https://github.com/preyum/car-rental-app/blob/main/apks/updates.json). No Fleet build is published on main yet. The standalone 1.2 app checks for its own updates.
 
 ## Record a trip
 
@@ -58,9 +60,15 @@ Use **Add previous trip** to record a finished journey. You can enter hours and 
 
 The minimum fare of ₹1,600 includes seven hours and 70 km. The app adds the larger of ₹160 per started extra hour and ₹16 per extra kilometre. A tie counts once. The [project brief](TRIP_APP_BRIEF.md) covers night charges, rounding and worked examples.
 
+## Record a payment
+
+On shared trips, the owner or the assigned rider can confirm payment on a completed receipt. Both accounts see the same status, and change history shows who confirmed it. The original fare and shares stay fixed. If the other person edits the trip first, refresh and check the new total before confirming. For two phones, deploy the updated [fleet service](server/) before recording payments.
+
+New and existing receipts start as **Due**. Open a receipt after confirming the fare or from **Trip history**. Tap **Mark as paid** and check the amount in the warning. **Keep due** cancels without changing the trip. **Confirm paid** permanently locks the trip and the payment status. The receipt and change history stay available. This records a full payment received outside the app.
+
 ## Correct a trip
 
-Use **Edit pickup** while a trip is in progress. For a completed trip, open its receipt in **Trip history** and tap **Edit trip**. Correct the customer name, times, odometer readings or manual totals, then review the billable values, night charge and extras. Saving recalculates the fare on the same receipt. Backing out without saving leaves it unchanged.
+Use **Edit pickup** while a trip is in progress. For a completed trip that is still due, open its receipt in **Trip history** and tap **Edit trip**. Correct the customer name, times, odometer readings or manual totals, then review the billable values, night charge and extras. Saving recalculates the fare on the same receipt. Backing out without saving leaves it unchanged.
 
 Open **Change history** on a corrected receipt to see when each field changed and compare the old and new values. Offline edits are labelled **On this device** because the standalone app has no accounts. Old records start with an empty customer name.
 

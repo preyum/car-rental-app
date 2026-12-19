@@ -5,6 +5,7 @@ import dev.triplog.TripChange
 import org.json.JSONObject
 
 private val fields = linkedMapOf(
+    "paid" to "Payment status",
     "customerName" to "Customer name", "riderName" to "Rider", "pickup" to "Pickup location",
     "destination" to "Destination", "scheduledAt" to "Scheduled pickup", "notes" to "Notes",
     "start" to "Pickup time", "startKm" to "Starting odometer", "end" to "Drop-off time",
@@ -16,6 +17,7 @@ private val fields = linkedMapOf(
 private fun JSONObject.displayValue(field: String): String {
     if (isNull(field)) return ""
     return when (field) {
+        "paid" -> if (getBoolean(field)) "Paid" else "Due"
         "scheduledAt", "start", "end" -> localStamp(getString(field))
         "startKm", "endKm", "km" -> "${getString(field).toBigDecimal().stripTrailingZeros().toPlainString()} km"
         "minutes" -> getLong(field).let { "${it / 60}h ${it % 60}m" }
@@ -35,6 +37,7 @@ internal fun JSONObject.auditEntries(): List<TripAuditEntry> =
             "assign" -> "Assigned"
             "start" -> "Started"
             "complete" -> "Completed"
+            "markPaid" -> "Marked paid"
             else -> "Edited"
         }
         val actor = if (event.getString("role") == "owner") "Fleet owner" else "${event.getString("actor")} (rider)"

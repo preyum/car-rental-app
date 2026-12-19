@@ -124,5 +124,17 @@ class FleetJourneyTest {
         openDashboardItem("tripAudit")
         ui.onNodeWithText("Riya → Riya Sen").assertExists()
         ui.onNodeWithText("₹1,792 → ₹1,920").assertExists()
+        openDashboardItem("markPaid")
+        ui.onNodeWithText("Mark ₹1,920 as paid?").assertExists()
+        find("confirmPaid").performClick()
+        find("dashboardBack").performClick()
+        find("dashboardSignOut").performClick()
+        login(owner)
+        openDashboardItem("tripDetail")
+        ui.onNodeWithText("Paid").assertExists()
+        ui.onNodeWithTag("editCompletedTrip").assertDoesNotExist()
+        ui.onNodeWithTag("markPaid").assertDoesNotExist()
+        openDashboardItem("tripAudit")
+        ui.onNodeWithText("Due → Paid").assertExists()
     }
 }

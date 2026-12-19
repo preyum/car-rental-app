@@ -12,6 +12,10 @@ The editor sends the displayed revision and a request ID with each correction. A
 
 The sign-in screen and dashboard use [UpdateButton](../UpdateButton.kt). The main manifest has no Fleet release yet. Install preview APKs manually from the [version table](../../../../../../../README.md#apk-versions).
 
+## Paid receipts
+
+Both roles use [ReceiptPayment](../ReceiptPayment.kt) on completed trips. Only a confirmed action sends `markPaid` with the current trip revision. The demo and [fleet service](../../../../../../../server/README.md#record-payment) each enforce the permanent lock, preserve the fare and shares, and record the change in history.
+
 ## Rider enrolment and sessions
 
 The local demo adds a rider directly before the rider’s first sign-in. On a server, **Add rider** invites the verified phone number. A recipient can already have signed in if they have never activated their own plan. Only **Join fleet** adds the rider to the owner’s assignment list. A recipient can decline, an owner can cancel, and activating an owner plan clears incoming invitations.

@@ -147,6 +147,12 @@ class FleetClientTest {
         client.call("editTrip", ride.put("customerName", ""))
         assertEquals("", trip().getString("customerName"))
         assertEquals(7, trip().getInt("revision"))
+        val payment = fields("tripId" to id, "revision" to 7)
+        repeat(2) { client.call("markPaid", payment) }
+        assertTrue(trip().getBoolean("paid"))
+        assertEquals(8, trip().getInt("revision"))
+        val rejected = runCatching { client.call("editTrip", ride.put("revision", 8).put("requestId", "late")) }
+        assertEquals("Paid trips cannot be edited.", rejected.exceptionOrNull()?.message)
     }
 
     @Test fun subscriptionRetrySurvivesRestartAndRejectsChangedTerms() = runBlocking {

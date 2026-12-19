@@ -86,12 +86,13 @@ fun TripLog() {
         }
     }
 
-    fun save(trip: Trip) {
+    fun save(trip: Trip, payment: Boolean = false) {
         if (busy) return
         busy = true
         scope.launch(Dispatchers.Main.immediate) {
             try {
                 when {
+                    payment -> store.markPaid(trip.id, trip.revision)
                     editPickup || form?.fare != null -> store.edit(trip)
                     trip.fare == null -> store.start(trip)
                     else -> store.confirm(trip)
@@ -102,7 +103,8 @@ fun TripLog() {
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                error = "Could not save the trip. Check your details and try again."
+                error = if (payment) "Could not confirm payment. Check the latest receipt before trying again."
+                    else "Could not save the trip. Check your details and try again."
                 refresh()
             } finally {
                 busy = false
@@ -164,7 +166,7 @@ fun TripLog() {
             Page.REVIEW -> {
                 val current = requireNotNull(preview)
                 entries.SaveableStateProvider("review-" + current.id) {
-                    FareReview(current, { page = Page.ENTRY }, ::save, busy)
+                    FareReview(current, { page = Page.ENTRY }, { save(it) }, busy)
                 }
             }
             Page.DETAIL -> {
@@ -173,7 +175,7 @@ fun TripLog() {
                 else FareDetail(receipt, ::exitForm, onEdit = {
                     form = receipt
                     page = Page.ENTRY
-                }, history = history)
+                }, history = history, busy = busy, onPaid = { save(receipt, payment = true) })
             }
             Page.CALCULATOR -> FareCalculatorScreen(onBack = ::exitForm)
         }
@@ -281,7 +283,10 @@ private fun TripHome(
                         val amount = requireNotNull(trip.fare).total
                         val format = NumberFormat.getNumberInstance(Locale.forLanguageTag("en-IN"))
                         if (amount.stripTrailingZeros().scale() > 0) format.minimumFractionDigits = 2
-                        Text("₹${format.format(amount)}", style = MaterialTheme.typography.titleLarge)
+                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("₹${format.format(amount)}", style = MaterialTheme.typography.titleLarge)
+                            PaymentBadge(trip.paid)
+                        }
                     }
                     HorizontalDivider(Modifier.padding(top = 16.dp))
                 }

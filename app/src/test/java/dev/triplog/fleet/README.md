@@ -12,6 +12,8 @@ Run the fleet checks from the repository root.
 
 ## Two-phone checks
 
+Use a test trip for payment verification. Cancel **Mark as paid** once, then confirm as the assigned rider. Refresh as the owner and verify Paid, one payment event and no edit button. A draft opened before the confirmation must fail to save.
+
 Use the [server setup and invitation walkthrough](../../../../../../../README.md#connect-two-phones) with test accounts.
 
 1. Sign in on the rider’s phone before the owner sends an invitation. Leave the account without a plan. Invite that number from an active owner account and verify that the pending rider cannot receive assignments.

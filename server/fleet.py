@@ -256,7 +256,7 @@ class Fleet:
             active = user["expires"] > now
             if action == "state":
                 return self.state(db, user, active)
-            if action in ("start", "complete", "editTrip"):
+            if action in ("start", "complete", "editTrip", "markPaid"):
                 return self.ride(db, user, action, data, active, now)
             if user["id"] != user["fleet"]:
                 raise RpcError("Only an owner can manage this fleet.", 403)
@@ -368,11 +368,18 @@ class Fleet:
         trip_id = string(data, "tripId")
         owner = user["id"] == user["fleet"]
         row = db.execute("SELECT * FROM trips WHERE id=? AND fleet=?", (trip_id, user["fleet"])).fetchone()
-        if not row or (row["rider"] != user["id"] and not (owner and action == "editTrip")):
+        if not row or (row["rider"] != user["id"] and not (owner and action in ("editTrip", "markPaid"))):
             raise RpcError("No such trip assigned to this account.", 404)
         status = row["status"]
         if action == "complete" and status == "completed":
             return {}
+        details = json.loads(row["details"])
+        if details.get("paid"):
+            if action == "markPaid":
+                return {}
+            raise RpcError("Paid trips cannot be edited.", 409)
+        if action == "markPaid" and status != "completed":
+            raise RpcError("Complete the trip before recording payment.", 409)
 
         request_id = request_hash = None
         if action == "editTrip":
@@ -393,10 +400,15 @@ class Fleet:
 
         # Hold the same write transaction throughout the revision check, trip update and audit insert.
         revision = db.execute("SELECT COUNT(*) FROM trip_audit WHERE trip=?", (trip_id,)).fetchone()[0]
-        if action == "editTrip" or "revision" in data:
+        if action in ("editTrip", "markPaid") or "revision" in data:
             if integer(data, "revision", 2 ** 31 - 1) != revision:
                 raise RpcError("Trip changed. Refresh and try again.", 409)
-        details = json.loads(row["details"])
+        if action == "markPaid":
+            # Lock the stored fare without allowing any other submitted values to replace it.
+            details["paid"] = True
+            db.execute("UPDATE trips SET details=? WHERE id=?", (json.dumps(details), trip_id))
+            audit_trip(db, trip_id, user, action, now, {"paid": False}, {"paid": True})
+            return {}
         details.setdefault("customerName", "")
         before = dict(details, status=status)
         if action == "start":
@@ -447,7 +459,7 @@ class Fleet:
         trips = {
             row["id"]: {
                 "id": row["id"], "riderId": row["rider"], "status": row["status"],
-                "customerName": "", **json.loads(row["details"]), "audit": [],
+                "customerName": "", "paid": False, **json.loads(row["details"]), "audit": [],
             } for row in rows
         }
         for item in db.execute("""

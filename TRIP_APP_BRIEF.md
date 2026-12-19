@@ -1,6 +1,10 @@
 # Rental Trip Log for Android
 
-**Version 1.1.** One employee uses one Android phone to record a rental trip, calculate an itemised customer fare, and look it up later. The active pickup and confirmed receipts are stored locally and survive closing the app.
+**Version 1.2.** One employee uses one Android phone to record a rental trip, calculate an itemised customer fare, and look it up later. The active pickup and confirmed receipts are stored locally and survive closing the app.
+
+## Payment status in 1.2
+
+Completed trips default to Due, including receipts from earlier versions. Show the status in history and on the receipt. Confirming payment displays the full amount and a warning that the trip cannot be edited afterward. Cancellation leaves the receipt unchanged. Confirmation changes Due to Paid, locks the receipt against further edits and appends one timestamped history entry. Keep the lock across restarts and reject stale drafts. The app records payments without collecting money.
 
 ## Corrections and updates in 1.1
 

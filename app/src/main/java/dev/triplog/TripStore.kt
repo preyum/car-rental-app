@@ -26,7 +26,7 @@ import java.time.ZonedDateTime
 import org.json.JSONArray
 import org.json.JSONObject
 
-@Database(entities = [StoredTrip::class, StoredEdit::class], version = 2, exportSchema = false)
+@Database(entities = [StoredTrip::class, StoredEdit::class], version = 3, exportSchema = false)
 abstract class TripStore : RoomDatabase() {
     internal abstract fun trips(): TripDao
 
@@ -70,11 +70,22 @@ abstract class TripStore : RoomDatabase() {
         }
     }
 
+    suspend fun markPaid(id: String, revision: Int) {
+        withTransaction {
+            val receipt = checkNotNull(trips().find(id))
+            check(receipt.receipt != null)
+            if (receipt.paid) return@withTransaction
+            check(receipt.revision == revision) { "The receipt changed. Check the fare again." }
+            recordEdit(receipt.copy(paid = true), listOf(TripChange("Payment status", "Due", "Paid")))
+        }
+    }
+
     suspend fun edit(trip: Trip) {
         trip.validate()
         val row = trip.toRow()
         withTransaction {
             val previous = checkNotNull(trips().find(trip.id))
+            check(!previous.paid) { "Paid trips cannot be edited." }
             check(previous.isPast == row.isPast && previous.tariff == row.tariff &&
                 previous.activeSlot == row.activeSlot)
             val changes = tripChanges(previous.toTrip(), trip)
@@ -110,9 +121,15 @@ abstract class TripStore : RoomDatabase() {
             }
         }
 
+        internal val migration2To3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE trips ADD COLUMN paid INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun get(context: Context): TripStore = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, TripStore::class.java, "trips.db")
-                .addMigrations(migration1To2).build().also { instance = it }
+                .addMigrations(migration1To2, migration2To3).build().also { instance = it }
         }
     }
 }
@@ -150,6 +167,7 @@ internal data class StoredEdit(
 }
 
 private fun Trip.validate() {
+    require(!paid) { "Payment can only be recorded from a saved receipt." }
     require(customerName.length <= 160)
     require((startKm?.signum() ?: 0) >= 0 && (endKm?.signum() ?: 0) >= 0)
     if (fare == null) {
@@ -183,11 +201,13 @@ internal data class StoredTrip(
     val receipt: String?,
     @ColumnInfo(defaultValue = "''") val customerName: String,
     @ColumnInfo(defaultValue = "0") val revision: Int,
+    @ColumnInfo(defaultValue = "0") val paid: Boolean,
 ) {
     fun toTrip() = Trip(
         id = id,
         customerName = customerName,
         revision = revision,
+        paid = paid,
         isPast = isPast,
         date = LocalDate.parse(date),
         start = startAt?.let(ZonedDateTime::parse),
@@ -204,6 +224,7 @@ internal data class StoredTrip(
 
 private fun Trip.toRow() = StoredTrip(
     id = id,
+    paid = paid,
     customerName = customerName,
     revision = revision,
     activeSlot = if (fare == null) 1 else null,

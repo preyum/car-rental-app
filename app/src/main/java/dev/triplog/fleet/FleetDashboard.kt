@@ -16,6 +16,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.triplog.TripAuditLog
+import dev.triplog.PaymentBadge
+import dev.triplog.ReceiptPayment
 import dev.triplog.UpdateButton
 import dev.triplog.fare.AppliedExtra
 import dev.triplog.fare.FareCalculator
@@ -89,7 +91,10 @@ fun FleetDashboard(
                     FleetPage.SHARE -> ShareForm(state.getInt("shareBps"), busy, onAction, ::home)
                     FleetPage.ASSIGN -> AssignmentForm(riders, trips, state.getInt("shareBps"), busy, onAction, ::home)
                     FleetPage.DETAIL -> if (detail != null) {
-                        CompletedFare(detail, active, busy) { onEdit(detail) }
+                        CompletedFare(detail, active, busy, onPaid = {
+                            onAction("markPaid", JSONObject().put("tripId", detailId)
+                                .put("revision", detail.optInt("revision")))
+                        }) { onEdit(detail) }
                     } else Text("Trip unavailable")
                     FleetPage.HOME -> Unit
                 }
@@ -215,7 +220,11 @@ fun FleetDashboard(
                         Customer(trip)
                         Text("${trip.getString("pickup")} → ${trip.getString("destination")}")
                         Text(localStamp(trip.getString("end")), style = MaterialTheme.typography.bodyMedium)
-                        Text("My share · ${money(trip.getLong(earningKey))}", color = MaterialTheme.colorScheme.primary)
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("My share · ${money(trip.getLong(earningKey))}", Modifier.weight(1f),
+                                color = MaterialTheme.colorScheme.primary)
+                            PaymentBadge(trip.optBoolean("paid"))
+                        }
                         HorizontalDivider(Modifier.padding(top = 8.dp))
                     }
                 }
@@ -323,7 +332,8 @@ private fun Route(trip: JSONObject) {
 }
 
 @Composable
-private fun CompletedFare(trip: JSONObject, active: Boolean, busy: Boolean, onEdit: () -> Unit) {
+private fun CompletedFare(trip: JSONObject, active: Boolean, busy: Boolean, onPaid: () -> Unit, onEdit: () -> Unit) {
+    val paid = trip.optBoolean("paid")
     val minutes = trip.getLong("minutes")
     val km = trip.getString("km").toBigDecimal()
     val fare = FareCalculator.calculate(minutes, km, trip.getBoolean("night"))
@@ -344,6 +354,10 @@ private fun CompletedFare(trip: JSONObject, active: Boolean, busy: Boolean, onEd
             }
         }
         item {
+            ReceiptPayment(trip.getString("id"), trip.optInt("revision"), money(trip.getLong("totalPaise")),
+                paid, busy, onPaid)
+        }
+        if (!paid) item {
             if (active) {
                 OutlinedButton(
                     onClick = onEdit, enabled = !busy,

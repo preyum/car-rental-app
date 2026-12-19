@@ -58,6 +58,10 @@ Reuse the same request ID and payload when retrying an edit. Send `revision` on 
 
 The service creates the `trip_audit` table at startup. Existing trips start at revision zero with a blank name and empty history. Every assignment, start, completion and correction that changes a value appends one event in the same transaction as the trip update. The `audit` array in `state.trips` lists events oldest first. Each includes `action`, server UTC timestamp `at`, account name `actor`, `role`, and the changed fields in `before` and `after`. Newly recorded fields appear only in `after`. The API provides read-only access to these entries. Protect the SQLite database and its backups as they contain previous names and receipts.
 
+## Record payment
+
+Only the owner or the assigned rider can send `markPaid` for a completed trip. Supply the `tripId` and the displayed `revision`. The service treats older receipts as due. It checks the revision inside the write transaction and sets `paid` to true on the stored receipt without taking fare or share values from the request. Duplicate confirmations have no effect. The audit records the actor and time once. A paid trip cannot be edited or returned to due. This API records payment status only.
+
 ## Verify the service
 
 Run `python3 -B -m unittest discover -s server -v` from the project root. Tests use temporary databases, a loopback HTTP server, a controlled clock, and in-memory SMS delivery. They cover competing invitations, role isolation, session revocation, subscription expiry, simultaneous starts and edits, replayed requests, failed alerts, OTP limits, legacy receipts and audit rollback. The [HTTPS integration test](../integration/) verifies the Android client sees the same corrected fare and audit history on both accounts.

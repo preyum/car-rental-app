@@ -300,6 +300,59 @@ class FleetTest(unittest.TestCase):
         self.assertEqual("Anu", receipt["customerName"])
         self.assertEqual(["assign", "start", "complete"], [e["action"] for e in receipt["audit"]])
 
+    def test_payment_is_final_and_repeated_taps_do_not_duplicate_history(self):
+        self.setup_rider()
+        with self.assertRaises(RpcError):
+            self.call(self.owner, "markPaid", tripId=self.trip, revision=1)
+        self.call(self.rider, "start", tripId=self.trip, **START)
+        with self.assertRaises(RpcError):
+            self.call(self.rider, "markPaid", tripId=self.trip, revision=2)
+        self.call(self.rider, "complete", tripId=self.trip, paid=True, **FINISH)
+        receipt = self.call(self.owner, "state")["trips"][0]
+        self.assertFalse(receipt["paid"])
+        other = self.login(OTHER)
+        with self.assertRaises(RpcError):
+            self.call(other, "markPaid", tripId=self.trip, revision=3)
+        with self.assertRaises(RpcError):
+            self.call(self.owner, "markPaid", tripId=self.trip, revision=2)
+        self.call(self.rider, "markPaid", tripId=self.trip, revision=3, totalPaise=0)
+        self.call(self.owner, "markPaid", tripId=self.trip, revision=3)
+        self.fleet = Fleet(self.path, self.messages.__setitem__, lambda: self.now)
+        for account in (self.rider, self.owner):
+            with self.assertRaisesRegex(RpcError, "Paid trips cannot be edited"):
+                self.call(account, "editTrip", tripId=self.trip, revision=4, requestId="edit-paid",
+                          paid=False, **dict(FINISH, km="102"))
+            locked = self.call(account, "state")["trips"][0]
+            self.assertEqual(receipt["totalPaise"], locked["totalPaise"])
+            self.assertTrue(locked["paid"])
+            self.assertEqual(4, locked["revision"])
+            event = locked["audit"][-1]
+            self.assertEqual(("markPaid", "rider"), (event["action"], event["role"]))
+            self.assertEqual({"paid": False}, event["before"])
+            self.assertEqual({"paid": True}, event["after"])
+
+    def test_payment_and_edit_cannot_both_commit_on_the_same_revision(self):
+        self.setup_rider()
+        self.call(self.rider, "start", tripId=self.trip, **START)
+        self.call(self.rider, "complete", tripId=self.trip, **FINISH)
+
+        def save(payment):
+            try:
+                if payment:
+                    self.call(self.owner, "markPaid", tripId=self.trip, revision=3)
+                else:
+                    self.call(self.rider, "editTrip", tripId=self.trip, revision=3, requestId="correct",
+                              **dict(FINISH, km="100"))
+                return 200
+            except RpcError as exc:
+                return exc.status
+
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            self.assertEqual([200, 409], sorted(workers.map(save, (True, False))))
+        saved = self.call(self.owner, "state")["trips"][0]
+        self.assertEqual(4, saved["revision"])
+        self.assertEqual("80" if saved["paid"] else "100", saved["km"])
+
     def test_edited_trip_preserves_actor_names_history_and_original_share(self):
         self.setup_rider()
         change = dict(self.assignment, tripId=self.trip, revision=1, requestId="route",
