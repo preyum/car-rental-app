@@ -78,7 +78,11 @@ private fun FareEditor(trip: Trip?, onBack: (() -> Unit)?, busy: Boolean, onConf
     }
     var nightChoice by rememberSaveable { mutableStateOf<Boolean?>(null) }
     val night = nightChoice ?: trip?.night ?: false
-    var charges by rememberSaveable(stateSaver = chargeSaver) { mutableStateOf(emptyList<ChargeInput>()) }
+    var charges by rememberSaveable(stateSaver = chargeSaver) {
+        mutableStateOf(trip?.fare?.charges.orEmpty().map {
+            ChargeInput(reason = it.reason, amount = it.amount.toPlainString())
+        })
+    }
 
     val h = hours.toIntOrNull()?.takeIf { it >= 0 }
     val m = minutes.toIntOrNull()?.takeIf { it in 0..59 }
@@ -151,13 +155,22 @@ private fun FareEditor(trip: Trip?, onBack: (() -> Unit)?, busy: Boolean, onConf
                 enabled = fare != null && !busy,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp).testTag("confirmFare"),
                 shape = RoundedCornerShape(16.dp),
-            ) { Text(if (busy) "Saving…" else "Confirm fare") }
+            ) {
+                Text(when {
+                    busy -> "Saving…"
+                    trip.fare != null -> "Save changes"
+                    else -> "Confirm fare"
+                })
+            }
         }
     }
 }
 
 @Composable
-fun FareDetail(trip: Trip, onBack: () -> Unit) {
+fun FareDetail(
+    trip: Trip, onBack: () -> Unit, onEdit: (() -> Unit)? = null,
+    history: List<TripAuditEntry> = emptyList(),
+) {
     val fare = requireNotNull(trip.fare)
     FarePage("Trip receipt", onBack, busy = false) {
         TotalPanel(
@@ -167,8 +180,14 @@ fun FareDetail(trip: Trip, onBack: () -> Unit) {
             tag = "savedTotal",
         )
         RecordedTrip(trip)
+        if (onEdit != null) {
+            OutlinedButton(onClick = onEdit, modifier = Modifier.fillMaxWidth().testTag("editTrip")) {
+                Text("Edit trip")
+            }
+        }
         SectionTitle("Fare breakdown")
         Breakdown(fare, trip.rates)
+        TripAuditLog(history)
     }
 }
 
@@ -234,6 +253,7 @@ private fun RecordedTrip(trip: Trip) {
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         val source = if (trip.isPast) "Previous trip" else "Live trip"
+        if (trip.customerName.isNotBlank()) Text(trip.customerName, fontWeight = FontWeight.Bold)
         Text("$source · ${trip.date.format(dateFormat)}", style = MaterialTheme.typography.titleMedium)
         if (measurements.isNotEmpty()) {
             Text("Recorded ${measurements.joinToString(" · ")}", fontWeight = FontWeight.Medium)

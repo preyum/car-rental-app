@@ -36,22 +36,47 @@ fun TripLog() {
     var form by rememberSaveable { mutableStateOf<Trip?>(null) }
     var preview by rememberSaveable { mutableStateOf<Trip?>(null) }
     var receiptId by rememberSaveable { mutableStateOf<String?>(null) }
+    var editPickup by rememberSaveable { mutableStateOf(false) }
     var trips by remember { mutableStateOf<List<Trip>?>(null) }
+    var history by remember { mutableStateOf<List<TripAuditEntry>>(emptyList()) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val entries = rememberSaveableStateHolder()
+
+    fun exitForm() {
+        form?.let {
+            entries.removeState(it.id)
+            entries.removeState("review-" + it.id)
+        }
+        form = null
+        preview = null
+        editPickup = false
+        receiptId = null
+        page = Page.HOME
+    }
+
+    fun openReceipt(id: String) {
+        receiptId = id
+        page = Page.DETAIL
+    }
+
+    fun cancelEntry() {
+        val original = form?.takeIf { it.fare != null }
+        exitForm()
+        if (original != null) openReceipt(original.id)
+    }
 
     fun refresh() {
         scope.launch(Dispatchers.Main.immediate) {
             try {
                 trips = store.all()
-                // Rotation can interrupt the UI after the database has committed.
+                // An existing receipt is normal while editing. Only discard a draft
+                // after the save committed or another editor replaced this version.
                 val saved = trips?.find { it.id == form?.id }
-                if (saved?.fare != null) {
-                    receiptId = saved.id
-                    page = Page.DETAIL
-                } else if (saved != null && form?.start == null) {
-                    page = Page.HOME
+                if (saved != null && (saved.revision != form?.revision ||
+                    (saved.fare != null && form?.fare == null) || (saved.fare == null && form?.start == null))) {
+                    exitForm()
+                    if (saved.fare != null) openReceipt(saved.id)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -61,29 +86,19 @@ fun TripLog() {
         }
     }
 
-    fun exitForm() {
-        form?.let {
-            entries.removeState(it.id)
-            entries.removeState("review-" + it.id)
-        }
-        form = null
-        preview = null
-        receiptId = null
-        page = Page.HOME
-    }
-
     fun save(trip: Trip) {
         if (busy) return
         busy = true
         scope.launch(Dispatchers.Main.immediate) {
             try {
-                if (trip.fare == null) store.start(trip) else store.confirm(trip)
+                when {
+                    editPickup || form?.fare != null -> store.edit(trip)
+                    trip.fare == null -> store.start(trip)
+                    else -> store.confirm(trip)
+                }
                 trips = store.all()
                 exitForm()
-                if (trip.fare != null) {
-                    receiptId = trip.id
-                    page = Page.DETAIL
-                }
+                if (trip.fare != null) openReceipt(trip.id)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -96,9 +111,26 @@ fun TripLog() {
     }
 
     LaunchedEffect(Unit) { refresh() }
+    LaunchedEffect(receiptId, page, trips) {
+        history = emptyList()
+        if (page == Page.DETAIL) {
+            val id = receiptId ?: return@LaunchedEffect
+            try {
+                history = store.history(id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                error = "Could not load change history. Reopen this receipt to try again."
+            }
+        }
+    }
     BackHandler(enabled = page != Page.HOME) {
         if (!busy) {
-            if (page == Page.REVIEW) page = Page.ENTRY else exitForm()
+            when (page) {
+                Page.REVIEW -> page = Page.ENTRY
+                Page.ENTRY -> cancelEntry()
+                else -> exitForm()
+            }
         }
     }
 
@@ -112,20 +144,21 @@ fun TripLog() {
             Page.HOME -> TripHome(records, onEdit = {
                 form = it
                 page = Page.ENTRY
-            }, onOpen = {
-                receiptId = it.id
-                page = Page.DETAIL
-            }, onCalculator = { page = Page.CALCULATOR })
+            }, onEditPickup = {
+                form = it
+                editPickup = true
+                page = Page.ENTRY
+            }, onOpen = { openReceipt(it.id) }, onCalculator = { page = Page.CALCULATOR })
             Page.ENTRY -> {
                 val current = requireNotNull(form)
                 entries.SaveableStateProvider(current.id) {
-                    TripEntry(current, ::exitForm, { trip ->
+                    TripEntry(current, ::cancelEntry, { trip ->
                         if (!trip.isPast && trip.end == null) save(trip)
                         else {
                             preview = trip
                             page = Page.REVIEW
                         }
-                    }, busy)
+                    }, busy, editPickup)
                 }
             }
             Page.REVIEW -> {
@@ -137,7 +170,10 @@ fun TripLog() {
             Page.DETAIL -> {
                 val receipt = records.firstOrNull { it.id == receiptId && it.fare != null }
                 if (receipt == null) LaunchedEffect(Unit) { exitForm() }
-                else FareDetail(receipt, ::exitForm)
+                else FareDetail(receipt, ::exitForm, onEdit = {
+                    form = receipt
+                    page = Page.ENTRY
+                }, history = history)
             }
             Page.CALCULATOR -> FareCalculatorScreen(onBack = ::exitForm)
         }
@@ -163,6 +199,7 @@ private val timeFormat = DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH)
 private fun TripHome(
     trips: List<Trip>,
     onEdit: (Trip) -> Unit,
+    onEditPickup: (Trip) -> Unit,
     onOpen: (Trip) -> Unit,
     onCalculator: () -> Unit,
 ) {
@@ -188,6 +225,9 @@ private fun TripHome(
                 ) {
                     Text(if (active == null) "New trip" else "Trip in progress", color = Color.White,
                         style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+                    if (!active?.customerName.isNullOrBlank()) {
+                        Text(active.customerName, color = Color.White, fontWeight = FontWeight.Medium)
+                    }
                     Text(
                         if (active == null) "Enter the pickup time and starting odometer."
                         else "Picked up ${active.date.format(dateFormat)} at ${active.start?.format(timeFormat)}\n" +
@@ -200,6 +240,12 @@ private fun TripHome(
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF5CF87), contentColor = Color(0xFF183D2F)),
                         modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("liveTrip"),
                     ) { Text(if (active == null) "Start a trip" else "Resume trip", fontWeight = FontWeight.Bold) }
+                    if (active != null) {
+                        TextButton(
+                            onClick = { onEditPickup(active) },
+                            modifier = Modifier.fillMaxWidth().testTag("editPickup"),
+                        ) { Text("Edit pickup", color = Color.White) }
+                    }
                 }
             }
             item {
@@ -219,6 +265,7 @@ private fun TripHome(
                 Column(Modifier.fillMaxWidth().clickable { onOpen(trip) }.testTag("receipt-${trip.id}")) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (trip.customerName.isNotBlank()) Text(trip.customerName, fontWeight = FontWeight.Bold)
                             Text(trip.date.format(dateFormat), fontWeight = FontWeight.SemiBold)
                             val duration = requireNotNull(trip.minutes)
                             Text("${trip.km?.stripTrailingZeros()?.toPlainString()} km · ${duration / 60}h ${duration % 60}m",

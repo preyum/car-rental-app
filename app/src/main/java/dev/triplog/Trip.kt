@@ -31,6 +31,8 @@ data class Trip(
     val night: Boolean = false,
     val fare: FareBreakdown? = null,
     val rates: Tariff = Tariff(),
+    val customerName: String = "",
+    val revision: Int = 0,
 ) : java.io.Serializable {
     val measuredMinutes: Long?
         get() = if (start != null && end != null) Duration.between(start, end).toMinutes() else null

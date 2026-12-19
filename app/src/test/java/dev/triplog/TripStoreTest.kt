@@ -5,6 +5,7 @@ import dev.triplog.fare.AppliedExtra
 import dev.triplog.fare.ExtraCharge
 import dev.triplog.fare.FareCalculator
 import java.math.BigDecimal
+import java.time.OffsetDateTime
 import java.time.ZonedDateTime
 import java.util.UUID
 import kotlinx.coroutines.runBlocking
@@ -30,7 +31,8 @@ class TripStoreTest {
     )
 
     private suspend fun withDatabase(block: suspend (TripStore) -> Unit) {
-        val database = Room.databaseBuilder(context, TripStore::class.java, name).build()
+        val database = Room.databaseBuilder(context, TripStore::class.java, name)
+            .addMigrations(TripStore.migration1To2).build()
         try {
             block(database)
         } finally {
@@ -90,6 +92,84 @@ class TripStoreTest {
             database.confirm(past)
             database.confirm(past)
             assertEquals(listOf(original.id, past.id), database.all().map { it.id })
+        }
+    }
+
+    @Test fun v1UpgradePreservesAnActivePickupAndPreviousReceiptAndAllowsEdits() = runBlocking {
+        // Use the original v1 column types and JSON payloads instead of writing
+        // through the current model, which would hide incompatible migrations.
+        val tariff = """{"base":"160000","includedHours":7,"includedKm":70,"perHour":"16000","perKm":"1600","nightAmount":"20000"}"""
+        val receipt = """{"base":"160000","extraHours":0,"extraKm":"0","timeExtra":"0","distanceExtra":"0","appliedExtra":"NONE","appliedAmount":"0","night":"0","total":"168000","charges":[{"amount":"8000","reason":"Toll"}]}"""
+        context.openOrCreateDatabase(name, 0, null).use { db ->
+            db.execSQL("""
+                CREATE TABLE trips (
+                    id TEXT NOT NULL, activeSlot INTEGER, isPast INTEGER NOT NULL, date TEXT NOT NULL,
+                    startAt TEXT, endAt TEXT, startKm TEXT, endKm TEXT, minutes INTEGER, km TEXT,
+                    night INTEGER NOT NULL, tariff TEXT NOT NULL, receipt TEXT, PRIMARY KEY(id)
+                )
+            """.trimIndent())
+            db.execSQL("CREATE UNIQUE INDEX index_trips_activeSlot ON trips (activeSlot)")
+            db.execSQL("INSERT INTO trips VALUES ('active',1,0,'2026-12-04',?,NULL,'20000.25',NULL,NULL,NULL,0,?,NULL)",
+                arrayOf(pickup.toString(), tariff))
+            db.execSQL("INSERT INTO trips VALUES ('past',NULL,1,'2026-12-03',NULL,NULL,NULL,NULL,420,'70',0,?,?)",
+                arrayOf(tariff, receipt))
+            db.version = 1
+        }
+        withDatabase { db ->
+            val (active, past) = db.all()
+            assertEquals("", active.customerName)
+            assertEquals(pickup, active.start)
+            assertEquals(original.startKm, active.startKm)
+            assertEquals("Toll", past.fare?.charges?.single()?.label)
+            assertEquals(BigDecimal("1680.00"), past.fare?.total)
+            assertEquals(0, past.revision)
+            assertTrue(db.history(past.id).isEmpty())
+            db.edit(past.copy(customerName = "Mira"))
+            db.edit(active.copy(customerName = "Anil", startKm = BigDecimal("20005")))
+            assertTrue(runCatching { db.start(original) }.isFailure)
+        }
+        withDatabase { db ->
+            val (active, past) = db.all()
+            assertEquals("Mira", past.customerName)
+            assertEquals("Anil", active.customerName)
+            assertEquals(BigDecimal("20005"), active.startKm)
+            assertEquals(TripChange("Customer name", "", "Mira"), db.history(past.id).single().changes.single())
+            assertEquals(2, db.history(active.id).single().changes.size)
+        }
+    }
+
+    @Test fun editsUseSavedRatesRejectStaleDraftsAndAppendChangesOnce() = runBlocking {
+        withDatabase { db ->
+            db.start(original)
+            val first = original.copy(
+                customerName = "Anu", end = pickup.plusMinutes(60), endKm = BigDecimal("20100"),
+                minutes = 60, km = BigDecimal("80"),
+                fare = FareCalculator.calculate(60, BigDecimal("80"), false, rates = original.rates),
+            )
+            db.confirm(first)
+            db.confirm(first)
+            val saved = db.all().single()
+            assertEquals("Anu", db.history(first.id).single().changes.single().after)
+            val updated = saved.copy(
+                km = BigDecimal("90"),
+                fare = FareCalculator.calculate(60, BigDecimal("90"), false, rates = saved.rates),
+            )
+            assertTrue(runCatching { db.edit(saved.copy(km = BigDecimal("90"))) }.isFailure)
+            db.edit(updated)
+            db.edit(updated)
+            assertTrue(runCatching { db.edit(saved.copy(customerName = "Stale")) }.isFailure)
+            assertTrue(runCatching { db.edit(updated.copy(rates = Tariff())) }.isFailure)
+            db.edit(db.all().single())
+        }
+        withDatabase { db ->
+            val trip = db.all().single()
+            assertEquals("Anu", trip.customerName)
+            assertEquals(2, trip.revision)
+            assertEquals(BigDecimal("1950.00"), trip.fare?.total)
+            val edits = db.history(trip.id)
+            assertEquals(2, edits.size)
+            OffsetDateTime.parse(edits.first().editedAt)
+            assertEquals(TripChange("Total fare", "₹1775.00", "₹1950.00"), edits.first().changes.last())
         }
     }
 }
