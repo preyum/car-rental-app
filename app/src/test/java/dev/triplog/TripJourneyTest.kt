@@ -1,14 +1,21 @@
 package dev.triplog
 
+import android.app.DatePickerDialog
+import android.content.DialogInterface
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import java.time.LocalDate
 import java.time.ZonedDateTime
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w393dp-h852dp")
@@ -30,6 +37,79 @@ class TripJourneyTest {
     private fun openHistory() {
         ui.waitUntil(10_000) { ui.onAllNodesWithTag("tripAudit").fetchSemanticsNodes().isNotEmpty() }
         tap("tripAudit")
+    }
+
+    @After fun clearReceipts() {
+        // The Room singleton survives across Robolectric journeys in the same JVM.
+        val store = TripStore.get(ui.activity.applicationContext)
+        runBlocking(Dispatchers.IO) { store.clearAllTables() }
+    }
+
+    private fun pickDate(tag: String, day: LocalDate) {
+        tap(tag)
+        ui.runOnIdle {
+            val picker = ShadowDialog.getLatestDialog() as DatePickerDialog
+            picker.updateDate(day.year, day.monthValue - 1, day.dayOfMonth)
+            picker.getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+        }
+        ui.waitForIdle()
+    }
+
+    @Test fun filterCompletedTripsAndRecalculateBalancesWhenPaid() {
+        val today = LocalDate.now()
+        fun record(name: String, km: String, paid: Boolean) {
+            awaitText("Add previous trip")
+            ui.onNodeWithText("Add previous trip").performClick()
+            edit("customerName", name)
+            if (paid) pickDate("startDate", today.minusDays(1))
+            edit("pastHours", "5")
+            edit("pastKm", km)
+            tap("submitEntry")
+            tap("confirmFare")
+            awaitText("Trip receipt")
+            if (paid) {
+                tap("markPaid")
+                ui.onNodeWithTag("confirmPaid").performClick()
+                awaitText("Paid")
+            }
+            tap("fareBack")
+        }
+        fun totals(collected: String, due: String) {
+            ui.onNodeWithTag("collectedTotal").assertTextEquals(collected)
+            ui.onNodeWithTag("dueTotal").assertTextEquals(due)
+        }
+        record("Asha", "70", true)
+        record("Nikhil", "80", false)
+        awaitText("Trip history")
+        totals("₹1,600", "₹1,760")
+        tap("filterPaid")
+        ui.onNodeWithText("Asha").assertExists()
+        ui.onNodeWithText("Nikhil").assertDoesNotExist()
+        totals("₹1,600", "₹1,760")
+        tap("dateFilter")
+        ui.onNodeWithText("Today").performClick()
+        totals("₹0", "₹1,760")
+        ui.onNodeWithText("No trips match these filters.").assertExists()
+        tap("filterDue")
+        tap("dateFilter")
+        pickDate("dateFrom", today.plusDays(1))
+        ui.onNodeWithText("Apply range").assertIsNotEnabled()
+        pickDate("dateFrom", today.minusDays(1))
+        ui.onNodeWithText("Apply range").performClick()
+        ui.activityRule.scenario.recreate()
+        awaitText("Trip history")
+        ui.onNodeWithTag("filterDue").assertIsSelected()
+        totals("₹1,600", "₹1,760")
+        ui.onNodeWithText("Nikhil").performClick()
+        tap("markPaid")
+        ui.onNodeWithTag("confirmPaid").performClick()
+        awaitText("Paid")
+        tap("fareBack")
+        awaitText("Trip history")
+        totals("₹3,360", "₹0")
+        ui.onNodeWithText("Clear filters").performScrollTo().performClick()
+        ui.onNodeWithTag("filterAll").assertIsSelected()
+        ui.onNodeWithTag("dateFilter").assertTextContains("All dates")
     }
 
     @Test fun editPickupAndCompletedRidePreservingBilledOverrideAndHistory() {

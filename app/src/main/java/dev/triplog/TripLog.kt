@@ -21,7 +21,6 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import java.text.NumberFormat
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -33,6 +32,7 @@ fun TripLog() {
     val store = remember { TripStore.get(context.applicationContext) }
     val scope = rememberCoroutineScope()
     var page by rememberSaveable { mutableStateOf(Page.HOME) }
+    var filter by rememberSaveable { mutableStateOf(HistoryFilter()) }
     var form by rememberSaveable { mutableStateOf<Trip?>(null) }
     var preview by rememberSaveable { mutableStateOf<Trip?>(null) }
     var receiptId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -143,7 +143,7 @@ fun TripLog() {
         }
     } else {
         when (page) {
-            Page.HOME -> TripHome(records, onEdit = {
+            Page.HOME -> TripHome(records, filter, { filter = it }, onEdit = {
                 form = it
                 page = Page.ENTRY
             }, onEditPickup = {
@@ -200,13 +200,17 @@ private val timeFormat = DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH)
 @Composable
 private fun TripHome(
     trips: List<Trip>,
+    filter: HistoryFilter,
+    onFilter: (HistoryFilter) -> Unit,
     onEdit: (Trip) -> Unit,
     onEditPickup: (Trip) -> Unit,
     onOpen: (Trip) -> Unit,
     onCalculator: () -> Unit,
 ) {
     val active = trips.firstOrNull { it.fare == null }
-    val confirmed = trips.filter { it.fare != null }
+    val history = remember(trips, filter) {
+        filter.summarize(trips.filter { it.fare != null }, Trip::date, Trip::paid) { requireNotNull(it.fare).total }
+    }
     Surface(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.safeDrawingPadding().fillMaxSize(),
@@ -264,13 +268,13 @@ private fun TripHome(
                 }
             }
             item {
-                Text("Trip history", Modifier.padding(top = 14.dp), style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold)
+                FareSummary(history, filter, onFilter)
             }
-            if (confirmed.isEmpty()) {
-                item { Text("Your confirmed fares will appear here.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            item { HistoryControls("Trip history", history, filter, onFilter) }
+            if (history.visible.isEmpty()) {
+                item { EmptyHistory(filter, onFilter) }
             }
-            items(confirmed, key = { it.id }) { trip ->
+            items(history.visible, key = { it.id }) { trip ->
                 Column(Modifier.fillMaxWidth().clickable { onOpen(trip) }.testTag("receipt-${trip.id}")) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -281,10 +285,8 @@ private fun TripHome(
                                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         val amount = requireNotNull(trip.fare).total
-                        val format = NumberFormat.getNumberInstance(Locale.forLanguageTag("en-IN"))
-                        if (amount.stripTrailingZeros().scale() > 0) format.minimumFractionDigits = 2
                         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("₹${format.format(amount)}", style = MaterialTheme.typography.titleLarge)
+                            Text(amount.rupees(), style = MaterialTheme.typography.titleLarge)
                             PaymentBadge(trip.paid)
                         }
                     }
