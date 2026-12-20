@@ -62,6 +62,12 @@ The service creates the `trip_audit` table at startup. Existing trips start at r
 
 Only the owner or the assigned rider can send `markPaid` for a completed trip. Supply the `tripId` and the displayed `revision`. The service treats older receipts as due. It checks the revision inside the write transaction and sets `paid` to true on the stored receipt without taking fare or share values from the request. Duplicate confirmations have no effect. The audit records the actor and time once. A paid trip cannot be edited or returned to due. This API records payment status only.
 
+## Delete an unpaid trip
+
+Deploy the updated service before testing Fleet 2.4 against a server. Send `deleteTrip` with `tripId` and the current `revision`. Only the owner can remove a pending assignment. The owner or the assigned rider can remove active and completed unpaid rides. The server checks the stored payment flag, account and revision within one write transaction. Paid receipts and stale confirmations are rejected with HTTP 409. Refresh before trying again.
+
+The service changes the status to `deleted` and logs the previous status, actor and time in `trip_audit`. Both the original record and its events stay in SQLite for audit purposes. Deleted trips and their events disappear from account responses and cannot be changed or restored through the app. The original assignment request ID stays reserved to prevent recreation on retry.
+
 ## Verify the service
 
-Run `python3 -B -m unittest discover -s server -v` from the project root. Tests use temporary databases, a loopback HTTP server, a controlled clock, and in-memory SMS delivery. They cover competing invitations, role isolation, session revocation, subscription expiry, simultaneous starts and edits, replayed requests, failed alerts, OTP limits, legacy receipts and audit rollback. The [HTTPS integration test](../integration/) verifies the Android client sees the same corrected fare and audit history on both accounts.
+Run `python3 -B -m unittest discover -s server -v` from the project root. Tests use temporary databases, a loopback HTTP server, a controlled clock, and in-memory SMS delivery. They cover competing invitations, role isolation, session revocation, subscription expiry, simultaneous starts and edits, replayed requests, failed alerts, OTP limits, legacy receipts, concurrent payment and deletion, and audit rollback. The [HTTPS integration test](../integration/) verifies the Android client sees the same corrected fare and audit history on both accounts.

@@ -13,11 +13,15 @@ android {
         applicationId = "dev.triplog.fleet"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "2.3-preview"
+        versionCode = 11
+        versionName = "2.4-preview"
+        buildConfigField("boolean", "ALLOW_PAID_TRIP_DELETION", "false")
     }
 
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

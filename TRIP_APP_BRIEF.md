@@ -1,6 +1,10 @@
 # Rental Trip Log for Android
 
-**Version 1.3.** One employee uses one Android phone to record a rental trip, calculate an itemised customer fare, and look it up later. The active pickup and confirmed receipts are stored locally and survive closing the app.
+**Version 1.4.** One employee uses one Android phone to record a rental trip, calculate an itemised customer fare, and look it up later. The active pickup and confirmed receipts are stored locally and survive closing the app.
+
+## Deletion in 1.4
+
+Standalone users can delete the active pickup or any confirmed receipt, including paid receipts. Show the trip details and an irreversible deletion warning first. Remove the trip and its change history together. Keep paid receipts locked against edits.
 
 ## History and balances in 1.3
 
@@ -47,6 +51,8 @@ Use a Room database on the device. Store money in paise and duration in minutes.
 | Confirmed fare | Billable km and minutes, base, time and distance extras considered, applied extra, night amount, additional charge lines and total. Save the breakdown with the trip so a later app or tariff change preserves the original quote. |
 
 ## Acceptance criteria
+
+- **Delete a trip.** Cancel to keep all data. Confirm to remove only the selected trip and its history, update the balances and free an active pickup slot if needed. Refuse a stale confirmation if the trip changed. The deletion survives a restart.
 
 - **History filters.** With a paid ₹1,600 trip yesterday and a due ₹1,760 trip today, Today shows ₹0 collected and ₹1,760 due. Selecting Paid shows no matches and keeps both balances. Extend the dates to include yesterday and confirm payment for today’s trip. The two days now show ₹3,360 collected and ₹0 due.
 

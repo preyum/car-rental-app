@@ -322,6 +322,8 @@ class FleetTest(unittest.TestCase):
             with self.assertRaisesRegex(RpcError, "Paid trips cannot be edited"):
                 self.call(account, "editTrip", tripId=self.trip, revision=4, requestId="edit-paid",
                           paid=False, **dict(FINISH, km="102"))
+            with self.assertRaisesRegex(RpcError, "Paid trips cannot be deleted"):
+                self.call(account, "deleteTrip", tripId=self.trip, revision=4, paid=False)
             locked = self.call(account, "state")["trips"][0]
             self.assertEqual(receipt["totalPaise"], locked["totalPaise"])
             self.assertTrue(locked["paid"])
@@ -330,6 +332,65 @@ class FleetTest(unittest.TestCase):
             self.assertEqual(("markPaid", "rider"), (event["action"], event["role"]))
             self.assertEqual({"paid": False}, event["before"])
             self.assertEqual({"paid": True}, event["after"])
+
+    def test_deletion_is_audited_and_cannot_be_replayed_as_a_new_trip(self):
+        self.setup_rider()
+        with self.assertRaises(RpcError):
+            self.call(self.rider, "deleteTrip", tripId=self.trip, revision=1)
+        self.call(self.rider, "start", tripId=self.trip, **START)
+        self.call(self.rider, "complete", tripId=self.trip, **FINISH)
+        with self.assertRaises(RpcError):
+            self.call(self.login(OTHER), "deleteTrip", tripId=self.trip, revision=3)
+        with self.assertRaises(RpcError):
+            self.call(self.owner, "deleteTrip", tripId=self.trip, revision=2)
+        with patch("fleet.audit_trip", side_effect=RuntimeError("storage failure")):
+            with self.assertRaises(RuntimeError):
+                self.call(self.owner, "deleteTrip", tripId=self.trip, revision=3)
+        self.call(self.rider, "deleteTrip", tripId=self.trip, revision=3)
+        self.fleet = Fleet(self.path, self.messages.__setitem__, lambda: self.now)
+        self.call(self.owner, "assign", **self.assignment)
+        for account in (self.rider, self.owner):
+            self.assertEqual([], self.call(account, "state")["trips"])
+            for action in ("editTrip", "markPaid", "deleteTrip", "start", "complete"):
+                with self.assertRaises(RpcError):
+                    self.call(account, action, tripId=self.trip, revision=4, **FINISH)
+        with closing(self.fleet.connect()) as db:
+            events = db.execute("SELECT event FROM trip_audit WHERE trip=? ORDER BY id", (self.trip,)).fetchall()
+            self.assertEqual(4, len(events))
+            event = json.loads(events[-1]["event"])
+            self.assertEqual(("deleteTrip", "rider", {"status": "deleted"}),
+                             (event["action"], event["role"], event["after"]))
+
+    def test_deleting_open_trips_frees_active_slot(self):
+        self.setup_rider()
+        self.call(self.owner, "deleteTrip", tripId=self.trip, revision=1)
+        for request in ("next", "last"):
+            self.call(self.owner, "assign", **dict(self.assignment, requestId=request))
+            trip, = self.call(self.rider, "state")["trips"]
+            self.call(self.rider, "start", tripId=trip["id"], **START)
+            self.call(self.owner, "deleteTrip", tripId=trip["id"], revision=2)
+        self.assertEqual([], self.call(self.owner, "state")["trips"])
+
+    def test_payment_and_deletion_cannot_both_succeed(self):
+        self.setup_rider()
+        self.call(self.rider, "start", tripId=self.trip, **START)
+        self.call(self.rider, "complete", tripId=self.trip, **FINISH)
+
+        def save(action):
+            try:
+                self.call(self.owner if action == "deleteTrip" else self.rider, action, tripId=self.trip, revision=3)
+                return action
+            except RpcError:
+                return None
+
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            results = list(workers.map(save, ("deleteTrip", "markPaid")))
+        self.assertEqual(1, results.count(None))
+        trips = self.call(self.rider, "state")["trips"]
+        if "markPaid" in results:
+            self.assertTrue(trips[0]["paid"])
+        else:
+            self.assertEqual([], trips)
 
     def test_payment_and_edit_cannot_both_commit_on_the_same_revision(self):
         self.setup_rider()

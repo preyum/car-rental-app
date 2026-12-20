@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import dev.triplog.DeleteTripButton
 import dev.triplog.EmptyHistory
 import dev.triplog.FareSummary
 import dev.triplog.HistoryControls
@@ -79,6 +80,10 @@ internal fun FleetDashboard(
     var detailId by rememberSaveable(phone, owner) { mutableStateOf("") }
     val detail = trips.find { it.getString("id") == detailId }
     fun home() { page = FleetPage.HOME }
+    fun delete(trip: JSONObject) {
+        onAction("deleteTrip", JSONObject().put("tripId", trip.getString("id"))
+            .put("revision", trip.getInt("revision")))
+    }
     BackHandler(page != FleetPage.HOME) { if (!busy) home() }
 
     Surface(modifier = Modifier.fillMaxSize()) {
@@ -97,11 +102,11 @@ internal fun FleetDashboard(
                     FleetPage.SHARE -> ShareForm(state.getInt("shareBps"), busy, onAction, ::home)
                     FleetPage.ASSIGN -> AssignmentForm(riders, trips, state.getInt("shareBps"), busy, onAction, ::home)
                     FleetPage.DETAIL -> if (detail != null) {
-                        CompletedFare(detail, active, busy, onPaid = {
+                        CompletedFare(detail, active, busy, onDelete = { delete(detail) }, onPaid = {
                             onAction("markPaid", JSONObject().put("tripId", detailId)
                                 .put("revision", detail.optInt("revision")))
                         }) { onEdit(detail) }
-                    } else Text("Trip unavailable")
+                    } else LaunchedEffect(Unit) { home() }
                     FleetPage.HOME -> Unit
                 }
             }
@@ -210,6 +215,7 @@ internal fun FleetDashboard(
                                 ) { Text(if (inProgress) "Edit pickup" else "Edit assignment") }
                             }
                             TripAuditLog(trip.auditEntries())
+                            if (owner || inProgress) DeleteFleetTrip(trip, busy) { delete(trip) }
                         }
                     }
                 }
@@ -346,7 +352,29 @@ private fun Route(trip: JSONObject) {
 }
 
 @Composable
-private fun CompletedFare(trip: JSONObject, active: Boolean, busy: Boolean, onPaid: () -> Unit, onEdit: () -> Unit) {
+private fun DeleteFleetTrip(trip: JSONObject, busy: Boolean, onDelete: () -> Unit) {
+    if (trip.optBoolean("paid")) return
+    val description = buildString {
+        trip.optString("customerName").takeIf { it.isNotBlank() }?.let { appendLine(it) }
+        appendLine("${trip.getString("pickup")} → ${trip.getString("destination")}")
+        append(localStamp(trip.optString("start", trip.getString("scheduledAt"))))
+        when (trip.getString("status")) {
+            "completed" -> append(" · Due ${money(trip.getLong("totalPaise"))}")
+            "active" -> append(" · In progress")
+            else -> append(" · Assigned")
+        }
+    }
+    DeleteTripButton(
+        trip.getString("id"), trip.getInt("revision"), description, busy,
+        warning = "This removes the trip for both the owner and rider. The fleet keeps an audit record. You can’t undo this.",
+        onDelete = onDelete,
+    )
+}
+
+@Composable
+private fun CompletedFare(
+    trip: JSONObject, active: Boolean, busy: Boolean, onDelete: () -> Unit, onPaid: () -> Unit, onEdit: () -> Unit,
+) {
     val paid = trip.optBoolean("paid")
     val minutes = trip.getLong("minutes")
     val km = trip.getString("km").toBigDecimal()
@@ -403,6 +431,7 @@ private fun CompletedFare(trip: JSONObject, active: Boolean, busy: Boolean, onPa
             LabeledValue(line.optString("label").ifBlank { "Extra charge" }, money(line.getLong("paise")))
         }
         item { TripAuditLog(trip.auditEntries()) }
+        if (!paid) item { DeleteFleetTrip(trip, busy, onDelete) }
     }
 }
 

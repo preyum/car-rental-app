@@ -10,6 +10,8 @@ Run the fleet checks from the repository root.
 
 [InvitationTest](InvitationTest.kt) checks the dashboard actions for accepting, declining and cancelling an invitation and the switch to the rider view. The [server tests](../../../../../../../server/README.md#verify-the-service) exercise the HTTP service separately.
 
+The deletion journey cancels once, then deletes a due trip as the assigned rider and checks both dashboards. The demo client checks for stale revisions, unauthorized assignment removal, retries and paid trips.
+
 ## Two-phone checks
 
 Use a test trip for payment verification. Cancel **Mark as paid** once, then confirm as the assigned rider. Refresh as the owner and verify Paid, one payment event and no edit button. A draft opened before the confirmation must fail to save.

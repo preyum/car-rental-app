@@ -171,7 +171,20 @@ class LocalHttpsFleetTest {
         assertEquals("owner", locked.getJSONArray("audit").getJSONObject(4).getString("role"))
         val attempt = runCatching { rider.call("editTrip", correction.put("revision", 5).put("km", "100")) }
         assertEquals("Paid trips cannot be edited.", attempt.exceptionOrNull()?.message)
+        val blocked = runCatching { rider.call("deleteTrip", payment.put("revision", 5).put("paid", false)) }
+        assertEquals("Paid trips cannot be deleted.", blocked.exceptionOrNull()?.message)
+        owner.call("assign", fields(
+            "requestId" to "ride2", "riderId" to receipt.getString("riderId"),
+            "pickup" to "Office", "destination" to "Station", "scheduledAt" to receipt.getString("start"),
+        ))
+        val other = rider.call("state").getJSONArray("trips").getJSONObject(0)
+        val ride = JSONObject(receipt, arrayOf("start", "end", "startKm", "endKm", "minutes", "night", "charges", "km"))
+            .put("tripId", other.getString("id"))
+        rider.call("start", ride)
+        rider.call("complete", ride)
+        owner.call("deleteTrip", fields("tripId" to other.getString("id"), "revision" to 3))
         assertEquals(locked.toString(), owner.onlyTrip().toString())
+        assertEquals(locked.toString(), rider.onlyTrip().toString())
     }
 
     // Probe the server directly so clearing local preferences alone cannot pass this check.

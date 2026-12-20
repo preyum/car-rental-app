@@ -57,9 +57,10 @@ class FleetJourneyTest {
         find("dashboardBack").performClick()
     }
 
-    @Test fun ownerAndRiderSeeTheSameFareAndOriginalAssignmentSplit() {
-        val owner = "+919100000001"
-        val rider = "+919100000002"
+    private val owner = "+919100000001"
+    private val rider = "+919100000002"
+
+    private fun completeDueTrip() {
         login(owner)
         ui.onNodeWithText("Fleet overview").assertExists()
         find("managePlan").performClick()
@@ -108,6 +109,30 @@ class FleetJourneyTest {
         ui.onNodeWithTag("fareTotal").assertTextEquals("₹1,792")
         find("confirmFare").performClick()
         find("dashboardSignOut")
+    }
+
+    @Test fun deleteDueTripRemovesItFromBothDashboards() {
+        completeDueTrip()
+        openDashboardItem("tripDetail")
+        openDashboardItem("deleteTrip")
+        ui.onNodeWithText("Due ₹1,792", substring = true).assertExists()
+        ui.onNodeWithText("Cancel").performClick()
+        ui.onNodeWithText("Customer fare").assertExists()
+        openDashboardItem("deleteTrip")
+        find("confirmDeleteTrip").performClick()
+        find("dashboardSignOut")
+        balances("₹0", "₹0")
+        ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("All (0)"))
+        ui.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
+        find("dashboardSignOut").performClick()
+        login(owner)
+        balances("₹0", "₹0")
+        ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("All (0)"))
+        ui.onNodeWithTag("tripDetail").assertDoesNotExist()
+    }
+
+    @Test fun ownerAndRiderSeeTheSameFareAndOriginalAssignmentSplit() {
+        completeDueTrip()
         verifyReceipt()
         find("dashboardSignOut").performClick()
 
@@ -161,5 +186,6 @@ class FleetJourneyTest {
         ui.onNodeWithTag("markPaid").assertDoesNotExist()
         openDashboardItem("tripAudit")
         ui.onNodeWithText("Due → Paid").assertExists()
+        ui.onAllNodesWithTag("deleteTrip").assertCountEquals(0)
     }
 }

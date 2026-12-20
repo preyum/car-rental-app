@@ -106,6 +106,32 @@ class TripStoreTest {
         }
     }
 
+    @Test fun deletionChecksLatestTripAndOnlyRemovesItsOwnHistory() = runBlocking {
+        val due = Trip(isPast = true, minutes = 420, km = BigDecimal("70"),
+            fare = FareCalculator.calculate(420, BigDecimal("70"), false))
+        withDatabase { db ->
+            db.start(original)
+            db.confirm(due)
+            db.edit(due.copy(customerName = "Asha"))
+            assertTrue(runCatching { db.delete(due) }.isFailure)
+            val updated = db.all().single { it.id == due.id }
+            db.markPaid(updated.id, updated.revision)
+            assertTrue(runCatching { db.delete(updated) }.isFailure)
+            val paid = db.all().single { it.id == due.id }
+            assertTrue(runCatching { db.delete(paid) }.isFailure)
+            assertTrue(runCatching { db.delete(paid.copy(paid = false)) }.isFailure)
+            assertEquals(2, db.history(paid.id).size)
+        }
+        withDatabase { db ->
+            val pickup = db.all().single { it.id == original.id }
+            db.confirm(pickup.copy(end = pickup.start!!.plusHours(7), endKm = pickup.startKm!! + BigDecimal("70"),
+                minutes = 420, km = BigDecimal("70"), fare = FareCalculator.calculate(420, BigDecimal("70"), false, rates = pickup.rates)))
+            assertTrue(runCatching { db.delete(pickup) }.isFailure)
+            db.delete(db.all().single { it.id == original.id })
+            assertTrue(db.all().single().paid)
+        }
+    }
+
     @Test fun previousTripCoexistsWithAnActivePickup() = runBlocking {
         withDatabase { database ->
             database.start(original)

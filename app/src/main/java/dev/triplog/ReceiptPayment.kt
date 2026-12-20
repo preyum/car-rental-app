@@ -33,7 +33,7 @@ internal fun ReceiptPayment(
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         PaymentBadge(paid)
         if (paid) {
-            Text("This trip is locked.", style = MaterialTheme.typography.bodyMedium)
+            Text("This trip can’t be edited.", style = MaterialTheme.typography.bodyMedium)
         } else {
             Spacer(Modifier.weight(1f))
             Button(onClick = { confirming = true }, enabled = !busy, modifier = Modifier.testTag("markPaid")) {

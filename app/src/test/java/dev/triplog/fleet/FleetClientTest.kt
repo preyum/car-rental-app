@@ -57,6 +57,7 @@ class FleetClientTest {
         assertEquals(1, assignments.length())
         assertEquals("Anu", assignments.getJSONObject(0).getString("customerName"))
         val id = assignments.getJSONObject(0).getString("id")
+        assertTrue(runCatching { client.call("deleteTrip", fields("tripId" to id, "revision" to 1)) }.isFailure)
         val ride = fields("tripId" to id, "start" to pickup, "startKm" to "1200")
         client.call("start", ride)
         val charge = fields("label" to "Toll", "paise" to 8005)
@@ -77,6 +78,14 @@ class FleetClientTest {
         login(restored, owner)
         val history = restored.call("state").getJSONArray("trips").getJSONObject(0)
         assertEquals(receipt.toString(), history.toString())
+        assertTrue(runCatching { restored.call("deleteTrip", fields("tripId" to id, "revision" to 2)) }.isFailure)
+        restored.call("deleteTrip", fields("tripId" to id, "revision" to 3))
+        restored.call("assign", assignment)
+        assertEquals(0, restored.call("state").getJSONArray("trips").length())
+        restored.signOut()
+        login(restored, rider)
+        assertEquals(0, restored.call("state").getJSONArray("trips").length())
+        assertTrue(runCatching { restored.call("complete", ride) }.isFailure)
     }
 
     @Test fun editsRequirePermissionAndPreserveFareSplitAndHistory() = runBlocking {
@@ -153,6 +162,8 @@ class FleetClientTest {
         assertEquals(8, trip().getInt("revision"))
         val rejected = runCatching { client.call("editTrip", ride.put("revision", 8).put("requestId", "late")) }
         assertEquals("Paid trips cannot be edited.", rejected.exceptionOrNull()?.message)
+        val deletion = runCatching { client.call("deleteTrip", payment.put("revision", 8).put("paid", false)) }
+        assertEquals("Paid trips cannot be deleted.", deletion.exceptionOrNull()?.message)
     }
 
     @Test fun subscriptionRetrySurvivesRestartAndRejectsChangedTerms() = runBlocking {

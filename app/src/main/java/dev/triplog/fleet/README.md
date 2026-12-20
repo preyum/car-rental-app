@@ -20,6 +20,10 @@ The sign-in screen and dashboard use [UpdateButton](../UpdateButton.kt). The mai
 
 Both roles use [ReceiptPayment](../ReceiptPayment.kt) on completed trips. Only a confirmed action sends `markPaid` with the current trip revision. The demo and [fleet service](../../../../../../../server/README.md#record-payment) each enforce the permanent lock, preserve the fare and shares, and record the change in history.
 
+## Unpaid trip deletion
+
+[DeleteTrip](../DeleteTrip.kt) confirms the route, date and fare when available. [FleetDashboard](FleetDashboard.kt) submits the displayed revision. The [demo](PreviewFleet.kt) and [service](../../../../../../../server/README.md#delete-an-unpaid-trip) both reject paid trips and stale requests. They retain the original trip and record the deletion in the audit log. Refreshing removes the trip from dispatch, totals and both accounts’ visible history.
+
 ## Rider enrolment and sessions
 
 The local demo adds a rider directly before the rider’s first sign-in. On a server, **Add rider** invites the verified phone number. A recipient can already have signed in if they have never activated their own plan. Only **Join fleet** adds the rider to the owner’s assignment list. A recipient can decline, an owner can cancel, and activating an owner plan clears incoming invitations.

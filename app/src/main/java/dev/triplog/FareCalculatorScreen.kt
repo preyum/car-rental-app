@@ -170,7 +170,7 @@ private fun FareEditor(trip: Trip?, onBack: (() -> Unit)?, busy: Boolean, onConf
 @Composable
 fun FareDetail(
     trip: Trip, onBack: () -> Unit, onEdit: () -> Unit, history: List<TripAuditEntry>,
-    busy: Boolean, onPaid: () -> Unit,
+    busy: Boolean, onPaid: () -> Unit, onDelete: () -> Unit,
 ) {
     val fare = requireNotNull(trip.fare)
     FarePage("Trip receipt", onBack, busy) {
@@ -190,6 +190,7 @@ fun FareDetail(
         SectionTitle("Fare breakdown")
         Breakdown(fare, trip.rates)
         TripAuditLog(history)
+        DeleteLocalTrip(trip, busy, onDelete)
     }
 }
 

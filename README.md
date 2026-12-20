@@ -1,14 +1,16 @@
 # Trip Log for Android
 
-Trip Log records rental trips and calculates itemised fares. **Version 1.3** is the offline trip log on `main`. **2.3-preview** adds owner and rider accounts on `preview/fleet`. You can install both builds on the same phone. Each keeps its own data.
+Trip Log records rental trips and calculates itemised fares. **Version 1.4** is the offline trip log on `main`. **2.4-preview** adds owner and rider accounts on `preview/fleet`. You can install both builds on the same phone. Each keeps its own data.
 
 ## APK versions
 
 | Version | Android | What's included | APK |
 | --- | --- | --- | --- |
+| 1.4 | 8.0+ | Delete an active trip or any saved receipt after confirmation. | [Download Trip Log 1.4](https://github.com/preyum/car-rental-app/raw/refs/heads/main/apks/trip-log-v1.4-debug.apk) |
 | 1.3 | 8.0+ | Home totals for collected and due fares, payment filters and date ranges. | [Download Trip Log 1.3](https://github.com/preyum/car-rental-app/raw/refs/heads/main/apks/trip-log-v1.3-debug.apk) |
 | 1.2 | 8.0+ | Due and Paid badges, confirmation before locking a receipt, and payment history. | [Download Trip Log 1.2](https://github.com/preyum/car-rental-app/raw/refs/heads/main/apks/trip-log-v1.2-debug.apk) |
 | 1.1 | 8.0+ | Customer names, pickup and receipt edits, change history and in-app updates from main. | [Download Trip Log 1.1](https://github.com/preyum/car-rental-app/raw/refs/heads/main/apks/trip-log-v1.1-debug.apk) |
+| 2.4-preview | 8.0+ | [Fleet preview](https://github.com/preyum/car-rental-app/tree/preview/fleet#try-both-roles-on-one-phone) with confirmed deletion of unpaid trips and a permanent lock on paid trips. Manual download only. | [Download Fleet 2.4](https://github.com/preyum/car-rental-app/raw/refs/heads/preview/fleet/apks/trip-log-v2.4-preview-debug.apk) |
 | 2.3-preview | 8.0+ | [Fleet preview](https://github.com/preyum/car-rental-app/tree/preview/fleet#try-both-roles-on-one-phone) with owner and rider collection totals, payment filters and date ranges. Manual download only. | [Download Fleet 2.3](https://github.com/preyum/car-rental-app/raw/refs/heads/preview/fleet/apks/trip-log-v2.3-preview-debug.apk) |
 | 2.2-preview | 8.0+ | [Fleet preview](https://github.com/preyum/car-rental-app/tree/preview/fleet#try-both-roles-on-one-phone) with shared payment status and locked paid receipts. Manual download only. | [Download Fleet 2.2](https://github.com/preyum/car-rental-app/raw/refs/heads/preview/fleet/apks/trip-log-v2.2-preview-debug.apk) |
 | 2.1-preview | 8.0+ | [Fleet preview](https://github.com/preyum/car-rental-app/tree/preview/fleet#try-both-roles-on-one-phone) with customer names, assignment and receipt edits, and shared audit history. Manual download only. | [Download Fleet 2.1](https://github.com/preyum/car-rental-app/raw/refs/heads/preview/fleet/apks/trip-log-v2.1-preview-debug.apk) |
@@ -48,7 +50,7 @@ Open **Change history** on an assignment or receipt to see who made each change,
 
 ## Update Trip Log
 
-Install Fleet 2.3 manually over your older Fleet build to keep demo data. **Check for updates** on the sign-in screen and dashboard accepts only the same edition from the [main release manifest](https://github.com/preyum/car-rental-app/blob/main/apks/updates.json). No Fleet build is published on main yet. The standalone 1.3 app checks for its own updates.
+Install Fleet 2.4 manually over your older Fleet build to keep demo data. **Check for updates** on the sign-in screen and dashboard accepts only the same edition from the [main release manifest](https://github.com/preyum/car-rental-app/blob/main/apks/updates.json). No Fleet build is published on main yet. The standalone 1.4 app checks for its own updates.
 
 ## Record a trip
 
@@ -75,6 +77,14 @@ In **Completed trips** or the offline **Trip history**, tap **Paid** or **Due** 
 On shared trips, the owner or the assigned rider can confirm payment on a completed receipt. Both accounts see the same status, and change history shows who confirmed it. The original fare and shares stay fixed. If the other person edits the trip first, refresh and check the new total before confirming. For two phones, deploy the updated [fleet service](server/) before recording payments.
 
 New and existing receipts start as **Due**. Open a receipt after confirming the fare or from **Trip history**. Tap **Mark as paid** and check the amount in the warning. **Keep due** cancels without changing the trip. **Confirm paid** permanently locks the trip and the payment status. The receipt and change history stay available. This records a full payment received outside the app.
+
+## Delete a trip
+
+**Fleet** only allows deletion of unpaid trips. Choose **Delete trip** on the open ride or at the bottom of a due receipt. Only the owner can remove an unstarted assignment. The owner or assigned rider can remove an active or due trip. Confirm to remove it from both accounts and recalculate balances and shares. The service and local demo retain the deleted trip and its history for auditing. There is no undo. For two phones, update the [fleet service](server/) first.
+
+The **Offline trip log** inside Fleet also protects paid receipts. Deleting an unpaid offline trip removes its history from the device.
+
+In standalone Trip Log, use **Delete trip** on the active trip card or at the bottom of a receipt in **Trip history**. Check the details and choose **Cancel** to keep the trip or **Delete trip** to remove it permanently. This removes its change history and subtracts the fare from the appropriate home total. Paid receipts can be deleted even though their details and payment status stay locked. Deleting a receipt does not refund a payment.
 
 ## Correct a trip
 

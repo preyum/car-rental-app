@@ -256,7 +256,7 @@ class Fleet:
             active = user["expires"] > now
             if action == "state":
                 return self.state(db, user, active)
-            if action in ("start", "complete", "editTrip", "markPaid"):
+            if action in ("start", "complete", "editTrip", "markPaid", "deleteTrip"):
                 return self.ride(db, user, action, data, active, now)
             if user["id"] != user["fleet"]:
                 raise RpcError("Only an owner can manage this fleet.", 403)
@@ -368,13 +368,17 @@ class Fleet:
         trip_id = string(data, "tripId")
         owner = user["id"] == user["fleet"]
         row = db.execute("SELECT * FROM trips WHERE id=? AND fleet=?", (trip_id, user["fleet"])).fetchone()
-        if not row or (row["rider"] != user["id"] and not (owner and action in ("editTrip", "markPaid"))):
+        if not row or row["status"] == "deleted" or (
+            row["rider"] != user["id"] and not (owner and action in ("editTrip", "markPaid", "deleteTrip"))
+        ):
             raise RpcError("No such trip assigned to this account.", 404)
         status = row["status"]
         if action == "complete" and status == "completed":
             return {}
         details = json.loads(row["details"])
         if details.get("paid"):
+            if action == "deleteTrip":
+                raise RpcError("Paid trips cannot be deleted.", 409)
             if action == "markPaid":
                 return {}
             raise RpcError("Paid trips cannot be edited.", 409)
@@ -382,9 +386,10 @@ class Fleet:
             raise RpcError("Complete the trip before recording payment.", 409)
 
         request_id = request_hash = None
-        if action == "editTrip":
+        if action in ("editTrip", "deleteTrip"):
             if status == "assigned" and not owner:
                 raise RpcError("Only the owner can change an assignment.", 403)
+        if action == "editTrip":
             request_id = string(data, "requestId")
             request_hash = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
             previous = db.execute(
@@ -400,9 +405,14 @@ class Fleet:
 
         # Hold the same write transaction throughout the revision check, trip update and audit insert.
         revision = db.execute("SELECT COUNT(*) FROM trip_audit WHERE trip=?", (trip_id,)).fetchone()[0]
-        if action in ("editTrip", "markPaid") or "revision" in data:
+        if action in ("editTrip", "markPaid", "deleteTrip") or "revision" in data:
             if integer(data, "revision", 2 ** 31 - 1) != revision:
                 raise RpcError("Trip changed. Refresh and try again.", 409)
+        if action == "deleteTrip":
+            # Retain the audit chain and assignment request ID so retries cannot recreate the ride.
+            db.execute("UPDATE trips SET status='deleted' WHERE id=?", (trip_id,))
+            audit_trip(db, trip_id, user, action, now, {"status": status}, {"status": "deleted"})
+            return {}
         if action == "markPaid":
             # Lock the stored fare without allowing any other submitted values to replace it.
             details["paid"] = True
@@ -455,7 +465,9 @@ class Fleet:
                 "SELECT id,name,phone FROM accounts WHERE fleet=? AND id<>fleet ORDER BY name", (user["fleet"],)
             )]
         scope = (user["fleet"], owner, user["id"])
-        rows = db.execute("SELECT * FROM trips WHERE fleet=? AND (? OR rider=?) ORDER BY rowid DESC", scope)
+        rows = db.execute("""
+            SELECT * FROM trips WHERE fleet=? AND (? OR rider=?) AND status!='deleted' ORDER BY rowid DESC
+        """, scope)
         trips = {
             row["id"]: {
                 "id": row["id"], "riderId": row["rider"], "status": row["status"],
@@ -464,7 +476,7 @@ class Fleet:
         }
         for item in db.execute("""
             SELECT a.trip, a.event FROM trip_audit a JOIN trips t ON t.id=a.trip
-            WHERE t.fleet=? AND (? OR t.rider=?) ORDER BY a.id
+            WHERE t.fleet=? AND (? OR t.rider=?) AND t.status!='deleted' ORDER BY a.id
         """, scope):
             trips[item["trip"]]["audit"].append(json.loads(item["event"]))
         for trip in trips.values():

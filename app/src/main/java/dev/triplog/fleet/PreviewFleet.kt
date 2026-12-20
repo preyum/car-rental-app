@@ -91,7 +91,7 @@ internal class PreviewFleet(
                     "assign" -> assign(accounts, owner, request, active, current)
                 }
             }
-            "start", "complete", "editTrip", "markPaid" -> {
+            "start", "complete", "editTrip", "markPaid", "deleteTrip" -> {
                 if (!updateTrip(account, owner, request, active, current)) return JSONObject()
             }
             else -> error("Unknown fleet action.")
@@ -119,6 +119,7 @@ internal class PreviewFleet(
         val visible = JSONArray()
         for (index in trips.length() - 1 downTo 0) {
             val trip = trips.getJSONObject(index)
+            if (trip.getString("status") == "deleted") continue
             if (isOwner || trip.getString("riderId") == account.getString("id")) {
                 // Older demo trips have neither customer names nor events.
                 val events = trip.optJSONArray("audit") ?: JSONArray()
@@ -171,20 +172,25 @@ internal class PreviewFleet(
         val accountId = account.getString("id")
         val trip = trips.objects().find {
             it.getString("id") == request.getString("tripId") &&
-                (it.getString("riderId") == accountId || (account == owner && action in listOf("editTrip", "markPaid")))
+                it.getString("status") != "deleted" &&
+                (it.getString("riderId") == accountId ||
+                    (account == owner && action in listOf("editTrip", "markPaid", "deleteTrip")))
         } ?: error("This trip is unavailable.")
         val status = trip.getString("status")
         if (action == "complete" && status == "completed") return false
         if (trip.optBoolean("paid")) {
+            if (action == "deleteTrip") error("Paid trips cannot be deleted.")
             if (action == "markPaid") return false
             error("Paid trips cannot be edited.")
         }
-        if (action == "editTrip") {
+        if (action == "editTrip" || action == "deleteTrip") {
             check(status != "assigned" || account == owner) { "Only the owner can change an assignment." }
+        }
+        if (action == "editTrip") {
             if (trip.seenEdit(accountId, request)) return false
             check(status == "active" || active) { "An active owner subscription is required." }
         }
-        if (action == "editTrip" || action == "markPaid" || request.has("revision")) {
+        if (action in listOf("editTrip", "markPaid", "deleteTrip") || request.has("revision")) {
             val revision = request.opt("revision")
             check(revision is Int && revision == (trip.optJSONArray("audit")?.length() ?: 0)) {
                 "Trip changed. Refresh and try again."
@@ -199,6 +205,10 @@ internal class PreviewFleet(
             return trip.recordChange(action, account, current, unpaid)
         }
         val before = JSONObject(trip, auditedFields)
+        if (action == "deleteTrip") {
+            trip.put("status", "deleted")
+            return trip.recordChange(action, account, current, before)
+        }
         if (action == "start") {
             if (status == "active") return false
             check(status == "assigned") { "This trip is already complete." }
