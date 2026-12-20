@@ -225,6 +225,44 @@ class TripJourneyTest {
         ui.onNodeWithText("Paid").assertExists()
     }
 
+    @Test fun deletePickupAndReceiptsRequiresConfirmationAndRefreshesTotals() {
+        awaitText("Start a trip")
+        tap("liveTrip")
+        edit("startKm", "12000")
+        tap("submitEntry")
+        awaitText("Resume trip")
+        tap("deleteTrip")
+        ui.onNodeWithTag("confirmDeleteTrip").performClick()
+        awaitText("Start a trip")
+        for (paid in listOf(false, true)) {
+            ui.onNodeWithText("Add previous trip").performClick()
+            edit("customerName", "Maya")
+            edit("pastHours", "5")
+            edit("pastKm", "70")
+            tap("submitEntry")
+            tap("confirmFare")
+            awaitText("Trip receipt")
+            if (paid) {
+                tap("markPaid")
+                ui.onNodeWithTag("confirmPaid").performClick()
+                awaitText("Paid")
+            }
+            tap("deleteTrip")
+            ui.onNodeWithText("Maya · ", substring = true).assertExists()
+            ui.onNodeWithText("Cancel").performClick()
+            ui.onNodeWithTag("savedTotal").assertTextEquals("₹1,600")
+            tap("deleteTrip")
+            ui.onNodeWithTag("confirmDeleteTrip").performClick()
+            awaitText("Trip history")
+            ui.onNodeWithTag("dueTotal").assertTextEquals("₹0")
+            ui.onNodeWithTag("collectedTotal").assertTextEquals("₹0")
+            ui.onNodeWithTag("filterAll").assertTextContains("All (0)")
+        }
+        ui.activityRule.scenario.recreate()
+        awaitText("Trip history")
+        ui.onNodeWithText("Maya").assertDoesNotExist()
+    }
+
     @Test fun removingLastSavedChargeSurvivesRotationAndReturningToEntry() {
         awaitText("Add previous trip")
         ui.onNodeWithText("Add previous trip").performClick()

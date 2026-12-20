@@ -25,6 +25,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private enum class Page { HOME, ENTRY, REVIEW, DETAIL, CALCULATOR }
+private enum class TripAction { SAVE, PAY, DELETE }
 
 @Composable
 fun TripLog() {
@@ -86,25 +87,29 @@ fun TripLog() {
         }
     }
 
-    fun save(trip: Trip, payment: Boolean = false) {
+    fun save(trip: Trip, action: TripAction = TripAction.SAVE) {
         if (busy) return
         busy = true
         scope.launch(Dispatchers.Main.immediate) {
             try {
                 when {
-                    payment -> store.markPaid(trip.id, trip.revision)
+                    action == TripAction.DELETE -> store.delete(trip)
+                    action == TripAction.PAY -> store.markPaid(trip.id, trip.revision)
                     editPickup || form?.fare != null -> store.edit(trip)
                     trip.fare == null -> store.start(trip)
                     else -> store.confirm(trip)
                 }
                 trips = store.all()
                 exitForm()
-                if (trip.fare != null) openReceipt(trip.id)
+                if (action != TripAction.DELETE && trip.fare != null) openReceipt(trip.id)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                error = if (payment) "Could not confirm payment. Check the latest receipt before trying again."
-                    else "Could not save the trip. Check your details and try again."
+                error = when (action) {
+                    TripAction.DELETE -> "Could not delete the trip. Check the latest trip details and try again."
+                    TripAction.PAY -> "Could not confirm payment. Check the latest receipt before trying again."
+                    TripAction.SAVE -> "Could not save the trip. Check your details and try again."
+                }
                 refresh()
             } finally {
                 busy = false
@@ -137,13 +142,13 @@ fun TripLog() {
     }
 
     val records = trips
-    if (records == null) {
+    if (records == null || (page == Page.HOME && busy)) {
         Surface(Modifier.fillMaxSize()) {
             Box(contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         }
     } else {
         when (page) {
-            Page.HOME -> TripHome(records, filter, { filter = it }, onEdit = {
+            Page.HOME -> TripHome(records, filter, { filter = it }, onDelete = { save(it, TripAction.DELETE) }, onEdit = {
                 form = it
                 page = Page.ENTRY
             }, onEditPickup = {
@@ -175,7 +180,8 @@ fun TripLog() {
                 else FareDetail(receipt, ::exitForm, onEdit = {
                     form = receipt
                     page = Page.ENTRY
-                }, history = history, busy = busy, onPaid = { save(receipt, payment = true) })
+                }, history = history, busy = busy, onPaid = { save(receipt, TripAction.PAY) },
+                    onDelete = { save(receipt, TripAction.DELETE) })
             }
             Page.CALCULATOR -> FareCalculatorScreen(onBack = ::exitForm)
         }
@@ -202,6 +208,7 @@ private fun TripHome(
     trips: List<Trip>,
     filter: HistoryFilter,
     onFilter: (HistoryFilter) -> Unit,
+    onDelete: (Trip) -> Unit,
     onEdit: (Trip) -> Unit,
     onEditPickup: (Trip) -> Unit,
     onOpen: (Trip) -> Unit,
@@ -247,10 +254,15 @@ private fun TripHome(
                         modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("liveTrip"),
                     ) { Text(if (active == null) "Start a trip" else "Resume trip", fontWeight = FontWeight.Bold) }
                     if (active != null) {
-                        TextButton(
-                            onClick = { onEditPickup(active) },
-                            modifier = Modifier.fillMaxWidth().testTag("editPickup"),
-                        ) { Text("Edit pickup", color = Color.White) }
+                        Row(Modifier.fillMaxWidth()) {
+                            TextButton(
+                                onClick = { onEditPickup(active) },
+                                modifier = Modifier.weight(1f).testTag("editPickup"),
+                            ) { Text("Edit pickup", color = Color.White) }
+                            Box(Modifier.weight(1f)) {
+                                DeleteLocalTrip(active, busy = false) { onDelete(active) }
+                            }
+                        }
                     }
                 }
             }

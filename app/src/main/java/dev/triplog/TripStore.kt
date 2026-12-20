@@ -70,6 +70,17 @@ abstract class TripStore : RoomDatabase() {
         }
     }
 
+    suspend fun delete(trip: Trip) {
+        withTransaction {
+            val saved = checkNotNull(trips().find(trip.id))
+            // Confirming an active pickup can change its state without incrementing its revision.
+            check(saved.toTrip() == trip) { "Trip changed. Check the trip again." }
+            check(!saved.paid || BuildConfig.ALLOW_PAID_TRIP_DELETION) { "Paid trips cannot be deleted." }
+            trips().deleteHistory(trip.id)
+            trips().deleteTrip(trip.id)
+        }
+    }
+
     suspend fun markPaid(id: String, revision: Int) {
         withTransaction {
             val receipt = checkNotNull(trips().find(id))
@@ -145,6 +156,12 @@ internal interface TripDao {
     @Insert suspend fun insert(trip: StoredTrip)
     @Update suspend fun update(trip: StoredTrip)
     @Insert suspend fun insertEdit(edit: StoredEdit)
+
+    @Query("DELETE FROM trip_edits WHERE tripId = :id")
+    suspend fun deleteHistory(id: String)
+
+    @Query("DELETE FROM trips WHERE id = :id")
+    suspend fun deleteTrip(id: String)
 
     @Query("SELECT * FROM trip_edits WHERE tripId = :id ORDER BY revision DESC")
     suspend fun history(id: String): List<StoredEdit>

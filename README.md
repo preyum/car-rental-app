@@ -6,6 +6,7 @@ Trip Log lets car rental staff record a trip, calculate the customer’s fare, a
 
 | Version | Android | What's included | APK |
 | --- | --- | --- | --- |
+| 1.4 | 8.0+ | Delete an active trip or any saved receipt after confirmation. | [Download Trip Log 1.4](https://github.com/preyum/car-rental-app/raw/refs/heads/main/apks/trip-log-v1.4-debug.apk) |
 | 1.3 | 8.0+ | Home totals for collected and due fares, payment filters and date ranges. | [Download Trip Log 1.3](https://github.com/preyum/car-rental-app/raw/refs/heads/main/apks/trip-log-v1.3-debug.apk) |
 | 1.2 | 8.0+ | Due and Paid badges, confirmation before locking a receipt, and payment history. | [Download Trip Log 1.2](https://github.com/preyum/car-rental-app/raw/refs/heads/main/apks/trip-log-v1.2-debug.apk) |
 | 1.1 | 8.0+ | Customer names, pickup and receipt edits, change history and in-app updates from main. | [Download Trip Log 1.1](https://github.com/preyum/car-rental-app/raw/refs/heads/main/apks/trip-log-v1.1-debug.apk) |
@@ -18,7 +19,7 @@ Trip Log lets car rental staff record a trip, calculate the customer’s fare, a
 
 ## Update Trip Log
 
-On 1.0 or earlier, install 1.3 once from the table over the existing app. Keep the old app installed so Android can preserve the local database.
+On 1.0 or earlier, install 1.4 once from the table over the existing app. Keep the old app installed so Android can preserve the local database.
 
 From 1.1 onward, tap **Check for updates** on the home screen. The app checks the [release manifest](apks/updates.json) on `main`, downloads a newer matching APK and verifies it. If Android asks, allow installs from Trip Log, return to the app and approve the update. Trip records stay on the phone. The standalone app only needs Internet access for this check. Preview downloads in the table are excluded from automatic updates.
 
@@ -41,6 +42,10 @@ In **Trip history**, tap **Paid** or **Due** to narrow the list. The counts and 
 ## Record a payment
 
 New and existing receipts start as **Due**. Open a receipt after confirming the fare or from **Trip history**. Tap **Mark as paid** and check the amount in the warning. **Keep due** cancels without changing the trip. **Confirm paid** permanently locks the trip and the payment status. The receipt and change history stay available. This records a full payment received outside the app.
+
+## Delete a trip
+
+In standalone Trip Log, use **Delete trip** on the active trip card or at the bottom of a receipt in **Trip history**. Check the details and choose **Cancel** to keep the trip or **Delete trip** to remove it permanently. This removes its change history and subtracts the fare from the appropriate home total. Paid receipts can be deleted even though their details and payment status stay locked. Deleting a receipt does not refund a payment.
 
 ## Correct a trip
 

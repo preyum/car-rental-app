@@ -13,11 +13,15 @@ android {
         applicationId = "dev.triplog"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "1.3"
+        versionCode = 10
+        versionName = "1.4"
+        buildConfigField("boolean", "ALLOW_PAID_TRIP_DELETION", "true")
     }
 
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

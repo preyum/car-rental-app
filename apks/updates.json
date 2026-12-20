@@ -1,8 +1,8 @@
 {
   "dev.triplog": {
-    "versionCode": 8,
-    "versionName": "1.3",
-    "file": "trip-log-v1.3-debug.apk",
-    "sha256": "bb677cc48f8d33ea8af12aa185c32f5527e40554fe9a47ea1956fdb38f65c1e8"
+    "versionCode": 10,
+    "versionName": "1.4",
+    "file": "trip-log-v1.4-debug.apk",
+    "sha256": "91b00e8b3f01c919efec6809ce684ebdca74159c0f3e58aa860e3b76a2a26baf"
   }
 }
