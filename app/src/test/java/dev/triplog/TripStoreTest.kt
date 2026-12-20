@@ -118,17 +118,17 @@ class TripStoreTest {
             db.markPaid(updated.id, updated.revision)
             assertTrue(runCatching { db.delete(updated) }.isFailure)
             val paid = db.all().single { it.id == due.id }
-            db.delete(paid)
-            assertTrue(db.history(paid.id).isEmpty())
+            assertTrue(runCatching { db.delete(paid) }.isFailure)
+            assertTrue(runCatching { db.delete(paid.copy(paid = false)) }.isFailure)
+            assertEquals(2, db.history(paid.id).size)
         }
         withDatabase { db ->
-            assertEquals(original.id, db.all().single().id)
-            val pickup = db.all().single()
+            val pickup = db.all().single { it.id == original.id }
             db.confirm(pickup.copy(end = pickup.start!!.plusHours(7), endKm = pickup.startKm!! + BigDecimal("70"),
                 minutes = 420, km = BigDecimal("70"), fare = FareCalculator.calculate(420, BigDecimal("70"), false, rates = pickup.rates)))
             assertTrue(runCatching { db.delete(pickup) }.isFailure)
-            db.delete(db.all().single())
-            assertTrue(db.all().isEmpty())
+            db.delete(db.all().single { it.id == original.id })
+            assertTrue(db.all().single().paid)
         }
     }
 

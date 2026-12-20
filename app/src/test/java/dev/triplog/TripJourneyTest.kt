@@ -10,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -21,6 +22,10 @@ import org.robolectric.shadows.ShadowDialog
 @Config(sdk = [34], qualifiers = "w393dp-h852dp")
 class TripJourneyTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+
+    @Before fun openOfflineTrips() {
+        ui.onNodeWithText("Offline trip log").performScrollTo().performClick()
+    }
 
     private fun awaitText(text: String) {
         ui.waitUntil(10_000) { ui.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
@@ -246,6 +251,10 @@ class TripJourneyTest {
                 tap("markPaid")
                 ui.onNodeWithTag("confirmPaid").performClick()
                 awaitText("Paid")
+                ui.onNodeWithTag("deleteTrip").assertDoesNotExist()
+                tap("fareBack")
+                awaitText("Trip history")
+                break
             }
             tap("deleteTrip")
             ui.onNodeWithText("Maya · ", substring = true).assertExists()
@@ -260,7 +269,8 @@ class TripJourneyTest {
         }
         ui.activityRule.scenario.recreate()
         awaitText("Trip history")
-        ui.onNodeWithText("Maya").assertDoesNotExist()
+        ui.onNodeWithTag("collectedTotal").assertTextEquals("₹1,600")
+        ui.onNodeWithText("Maya").assertExists()
     }
 
     @Test fun removingLastSavedChargeSurvivesRotationAndReturningToEntry() {

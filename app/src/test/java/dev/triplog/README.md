@@ -4,4 +4,4 @@
 
 [MainUpdatesTest](MainUpdatesTest.kt) uses simulated HTTPS responses to verify main-only downloads, version and package selection, checksum and signer checks, cancellation, cache reuse and installer file access. See the [device walkthrough](../../../README.md#device-walkthrough) for Android installation checks.
 
-See the [fare tests](fare/) for pricing edge cases.
+See the [fare tests](fare/) for pricing edge cases and [fleet tests](fleet/) for the assignment and receipt journey.
